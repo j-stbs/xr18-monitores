@@ -54,10 +54,11 @@ async function buscar(repo, token) {
     return { version: j.tag_name.replace(/^v/i, ''), etiqueta: j.tag_name, nombre: j.name || j.tag_name,
       notas: String(j.body || '').slice(0, 4000), url: j.html_url, zip: j.zipball_url, fecha: j.published_at };
   }
+  if (r.status === 401) throw new Error('El token de GitHub no es válido o ha caducado: crea otro y vuelve a ejecutar el instalador.');
   if (r.status !== 404) throw new Error(r.status === 403 ? 'GitHub limitó las consultas; se reintentará más tarde.' : `GitHub respondió ${r.status}.`);
   // Sin releases: la etiqueta con número de versión más alto.
   const t = await gh(`${API}/repos/${repo}/tags?per_page=100`, token);
-  if (t.status === 404) throw new Error(`No se encuentra el repositorio ${repo} (¿es privado o tiene otro nombre?).`);
+  if (t.status === 404) throw new Error(token ? `No se encuentra ${repo}: revisa que el token tenga acceso de lectura a ese repositorio.` : `No se encuentra ${repo}. Si es privado, añade un token de GitHub (vuelve a ejecutar el instalador).`);
   if (!t.ok) throw new Error(`GitHub respondió ${t.status}.`);
   const tags = (await t.json()).filter((x) => /^v?\d+\.\d+/.test(x.name)).sort((a, b) => cmpVer(b.name, a.name));
   if (!tags.length) return null;

@@ -147,6 +147,16 @@ try {
     $repo = Preguntar 'Repositorio de GitHub para avisar de versiones nuevas (usuario/repo, Enter para omitir)' ''
     if ($repo -match '^[\w.-]+/[\w.-]+$') { Poner $cfg 'github' $repo }
   }
+  # El repositorio es privado: para ver las versiones nuevas hace falta un token de GitHub de solo lectura.
+  if ($cfg.github -or $pkgRepo) {
+    $hayToken = -not [string]::IsNullOrWhiteSpace([string]$cfg.githubToken)
+    $msg = if ($hayToken) { 'Token de GitHub para las actualizaciones (Enter para mantener el actual, "-" para quitarlo)' } else { 'Token de GitHub para las actualizaciones (solo lectura; Enter para omitir)' }
+    $tok = Preguntar $msg ''
+    if ($tok -eq '-') { $cfg.PSObject.Properties.Remove('githubToken') }
+    elseif ($tok -match '^(github_pat_|ghp_)[A-Za-z0-9_]+$') { Poner $cfg 'githubToken' $tok }
+    elseif ($tok -ne '') { Aviso 'Eso no parece un token de GitHub (empieza por github_pat_): no se ha guardado.' }
+    if (-not $cfg.githubToken) { Aviso 'Sin token no se verán las versiones nuevas (el repositorio es privado). Se puede añadir volviendo a ejecutar el instalador.' }
+  }
 
   $json = $cfg | ConvertTo-Json -Depth 10
   [IO.File]::WriteAllText($CfgPath, $json, (New-Object Text.UTF8Encoding $false))
