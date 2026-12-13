@@ -18,7 +18,7 @@ window.XR = (() => {
   const colorOf = (idx = 0) => ({ c: SCRIBBLE[idx % 8], inv: idx >= 8, off: idx % 8 === 0 });
 
   // ---------- Estado compartido
-  const S = { state: {}, cfg: null, strips: [], grupos: [], meters: [], rta: [], analisis: null, asistente: {}, deshacer: {}, eqSlots: {}, acoples: { activo: false }, dispositivos: [], mensajes: null, historial: [], muteNombres: ['', '', '', ''], meterMap: null, connected: false, mixerName: '' };
+  const S = { state: {}, cfg: null, strips: [], grupos: [], meters: [], rta: [], analisis: null, asistente: {}, deshacer: {}, eqSlots: {}, acoples: { activo: false }, dispositivos: [], mensajes: null, historial: [], muteNombres: ['', '', '', ''], meterMap: null, connected: false, mixerName: '', version: '', actualizacion: null };
   const handlers = {};
   const on = (ev, fn) => (handlers[ev] ||= []).push(fn);
   const emit = (ev, d) => (handlers[ev] || []).forEach((f) => f(d));
@@ -79,6 +79,9 @@ window.XR = (() => {
     es.addEventListener('open', () => { if (!tecnico && presMix) setTimeout(() => presencia(presMix), 300); });
     es.addEventListener('init', (e) => {
       const d = JSON.parse(e.data);
+      // El servidor se actualizó y se reinició: recargar para usar también la página nueva.
+      if (S.version && d.version && d.version !== S.version) { location.reload(); return; }
+      S.version = d.version || '';
       Object.assign(S, { cfg: d.config, strips: d.strips, grupos: d.grupos, state: d.state, meterMap: d.meterMap, eqSlots: d.eqSlots || {}, acoples: d.acoples || { activo: false }, muteNombres: d.muteNombres || S.muteNombres });
       setStatus(d.connected, d.mixerName);
       emit('structure');
@@ -107,6 +110,7 @@ window.XR = (() => {
     es.addEventListener('mensajes', (e) => { S.mensajes = JSON.parse(e.data); emit('mensajes'); });
     es.addEventListener('mensaje', (e) => emit('mensaje', JSON.parse(e.data)));
     es.addEventListener('historial', (e) => { S.historial = JSON.parse(e.data); emit('historial'); });
+    es.addEventListener('actualizacion', (e) => { S.actualizacion = JSON.parse(e.data); emit('actualizacion'); });
     es.addEventListener('mutenombres', (e) => { S.muteNombres = JSON.parse(e.data); emit('structure'); });
     es.addEventListener('status', (e) => { const d = JSON.parse(e.data); setStatus(d.connected, d.mixerName); });
     es.onerror = () => setStatus(false, '', 'Sin conexión con el servidor. Reintentando…');

@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Monitores XR18 · Servidor</title>
+<link rel="stylesheet" href="estilo.css">
+<style>
+  [hidden] { display: none !important; }
+  body { display: block; height: auto; min-height: 100dvh; overflow: auto; user-select: text; -webkit-user-select: text; }
+  header { position: sticky; top: 0; z-index: 5; }
+  main { max-width: 1180px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; grid-template-columns: repeat(12, 1fr); }
+  .card { grid-column: span 6; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 18px; display: grid; gap: 10px; align-content: start; }
+  .card h2 { margin: 0; font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+  .card h2 .dot { width: 8px; height: 8px; box-shadow: none; }
+  .entrar { grid-column: span 12; grid-template-columns: 1fr auto; gap: 18px 28px; align-items: center; }
+  .url { font-size: clamp(22px, 6.8vw, 56px); font-weight: 800; letter-spacing: -.02em; line-height: 1.05; overflow-wrap: anywhere; }
+  .url .bar { color: var(--muted); font-weight: 600; }
+  .url .nw { white-space: nowrap; }
+  .alt { font-size: clamp(20px, 2.6vw, 28px); font-weight: 700; color: var(--text); }
+  .nota { color: var(--muted); font-size: 13px; margin: 0; line-height: 1.45; }
+  .nota b { color: var(--text); }
+  .qrbox { display: grid; gap: 8px; justify-items: center; }
+  .qrbox .qr { background: #fff; border-radius: 14px; padding: 6px; line-height: 0; }
+  .seg { display: inline-flex; background: var(--slot); border-radius: 999px; padding: 3px; }
+  .seg button { padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 700; background: none; }
+  .seg button.on { background: var(--acc); color: var(--acc-ink); }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; font-size: 14px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  .grande { font-size: 22px; font-weight: 800; }
+  .ok { color: var(--ok); } .mal { color: var(--mute); } .avi { color: var(--solo); }
+  .devs { display: grid; gap: 6px; max-height: 260px; overflow: auto; }
+  .dev { display: flex; gap: 10px; align-items: baseline; font-size: 14px; padding: 6px 10px; border-radius: 10px; background: var(--slot); }
+  .dev b { flex: 1; }
+  .dev span { color: var(--muted); font-size: 12px; }
+  .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+  .btns button, .btns a { padding: 9px 14px; font-weight: 700; font-size: 14px; border-radius: 10px; text-decoration: none; color: inherit; background: var(--chip); }
+  .btns .pri { background: var(--acc); color: var(--acc-ink); }
+  .registro { grid-column: span 12; }
+  .log { height: 300px; overflow: auto; margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--slot); font: 12px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; }
+  .log .e { color: var(--mute); }
+  .log .t { color: var(--muted); }
+  #aviso { grid-column: span 12; }
+  #aviso .avisover { position: static; width: auto; animation: none; }
+  .aviso { grid-column: span 12; padding: 12px 16px; border-radius: 12px; font-size: 14px; background: color-mix(in srgb, var(--solo) 12%, var(--panel)); color: var(--solo); }
+  .aviso.mal { background: color-mix(in srgb, var(--mute) 12%, var(--panel)); color: var(--mute); }
+  #pinForm { max-width: 360px; margin: 12vh auto; display: grid; gap: 12px; padding: 20px; }
+  #pinForm input { padding: 12px; font-size: 20px; border-radius: 10px; border: 1px solid var(--line); background: var(--slot); text-align: center; letter-spacing: .3em; }
+  @media (max-width: 860px) { .card { grid-column: span 12; } .entrar { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="dotSrv"></span>
+  <h1>Monitores XR18 · Servidor<small id="sub">Conectando…</small></h1>
+  <button id="btnTec" onclick="location.href='tecnico'">Vista del técnico</button>
+</header>
+<form id="pinForm" class="card" hidden>
+  <h2>PIN del técnico</h2>
+  <p class="nota">Desde otro equipo, la vista del servidor pide el PIN del técnico.</p>
+  <input id="pin" type="password" inputmode="numeric" autocomplete="current-password" autofocus>
+  <div class="btns"><button class="pri">Entrar</button></div>
+  <p class="nota mal" id="pinErr"></p>
+</form>
+<main id="main" hidden>
+  <div id="aviso"></div>
+  <div id="avisos" style="display:contents"></div>
+
+  <section class="card entrar">
+    <div style="display:grid;gap:10px">
+      <h2>Para entrar desde el móvil o la tableta</h2>
+      <p class="nota">Conéctate a la Wi-Fi de la consola y escribe en el navegador:</p>
+      <div class="url" id="urlNombre"></div>
+      <div class="alt" id="urlIp"></div>
+      <p class="nota" id="notaUrl"></p>
+    </div>
+    <div class="qrbox">
+      <div class="qr" id="qr"></div>
+      <div class="seg"><button id="qrM" class="on">Músicos</button><button id="qrT">Técnico</button></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2><span class="dot" id="dotMix"></span>Consola</h2>
+    <div class="grande" id="mixEstado"></div>
+    <dl id="mixDatos"></dl>
+  </section>
+
+  <section class="card">
+    <h2>Dispositivos conectados <span id="nDev"></span></h2>
+    <div class="devs" id="devs"></div>
+  </section>
+
+  <section class="card">
+    <h2>Servicio</h2>
+    <dl id="srvDatos"></dl>
+    <div class="btns">
+      <button id="btnReiniciar">Reiniciar servidor</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Actualizaciones</h2>
+    <dl id="actDatos"></dl>
+    <div class="btns">
+      <button id="btnBuscar">Buscar ahora</button>
+      <button id="btnVerAct" class="pri" hidden>Ver la versión nueva</button>
+    </div>
+  </section>
+
+  <section class="card registro">
+    <h2>Registro</h2>
+    <pre class="log" id="log"></pre>
+  </section>
+</main>
+<script src="qr.js"></script>
+<script src="aviso-version.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  let pin = sessionStorage.getItem('xr-pin') || '';
+  let version = null, ultimo = null, qrPara = 'm', qrHecho = '', fallos = 0;
+  const cabeceras = () => ({ 'Content-Type': 'application/json', ...(pin ? { 'X-Pin': pin } : {}) });
+  const duracion = (ms) => {
+    const m = Math.floor(ms / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24);
+    return d ? `${d} d ${h % 24} h` : h ? `${h} h ${m % 60} min` : `${m} min`;
+  };
+  const hace = (t) => (t ? (Date.now() - t < 5000 ? 'ahora mismo' : 'hace ' + duracion(Date.now() - t).replace(/^0 min$/, 'segundos')) : '—');
+  const quitarHttp = (u) => u.replace(/^http:\/\//, '');
+
+  XRAviso.montar({ dentro: $('aviso'), peticion: (accion) => fetch('api/actualizacion', { method: 'POST', headers: cabeceras(), body: JSON.stringify({ accion }) }) });
+
+  async function cargar() {
+    let r;
+    try { r = await fetch('api/servidor', { headers: cabeceras(), cache: 'no-store' }); }
+    catch { r = null; }
+    if (r?.status === 403) { $('main').hidden = true; $('pinForm').hidden = false; $('sub').textContent = 'Acceso con PIN'; return; }
+    if (!r?.ok) {
+      fallos++;
+      $('dotSrv').classList.remove('on');
+      $('sub').textContent = fallos > 2 ? 'Sin respuesta del servidor. Reintentando… (¿se está reiniciando?)' : 'Reconectando…';
+      return;
+    }
+    fallos = 0;
+    const d = await r.json();
+    if (version && d.version !== version) { location.reload(); return; } // se actualizó
+    version = d.version;
+    ultimo = d;
+    $('pinForm').hidden = true;
+    $('main').hidden = false;
+    pintar(d);
+  }
+
+  function pintar(d) {
+    $('dotSrv').classList.add('on');
+    $('sub').textContent = `En marcha ${duracion(d.ahora - d.inicio)} · versión ${d.version} · ${d.equipo}`;
+    const avisos = [];
+    if (d.pinPorDefecto) avisos.push(['mal', 'El PIN del técnico sigue siendo 1234. Cámbialo en config.json (carpeta de datos) o vuelve a ejecutar el instalador.']);
+    if (!d.tecnico) avisos.push(['', 'La vista del técnico está desactivada: falta "pinTecnico" en config.json.']);
+    if (d.puerto !== d.puertoPedido) avisos.push(['', `El puerto ${d.puertoPedido} estaba ocupado por otro programa: se usa el ${d.puerto}. Las direcciones llevan «:${d.puerto}».`]);
+    if (!d.direcciones.ips.length) avisos.push(['mal', 'Este equipo no tiene red. Conéctalo a la Wi-Fi de la consola (o por cable).']);
+    $('avisos').innerHTML = avisos.map(([c, t]) => `<div class="aviso ${c}">${esc(t)}</div>`).join('');
+
+    // --- Direcciones
+    const ip = d.direcciones.ips[0]?.url || '';
+    const nombre = d.direcciones.nombre;
+    $('urlNombre').innerHTML = nombre ? `<span class="nw">${esc(quitarHttp(nombre))}<span class="bar">/</span></span>` : esc(quitarHttp(ip)) || '—';
+    $('urlIp').textContent = nombre && ip ? 'o ' + quitarHttp(ip) : '';
+    $('notaUrl').innerHTML = (nombre
+      ? `En Android, si <b>${esc(quitarHttp(nombre))}/</b> no abre, usa la dirección con números o el QR. `
+      : d.mdns.nombre ? `El nombre ${esc(d.mdns.nombre)} no está disponible (${esc(d.mdns.error || 'mDNS')}). ` : '')
+      + `Técnico: añade <b>/tecnico</b> al final.`
+      + (d.direcciones.ips.length > 1 ? ` Otras direcciones de este equipo: ${d.direcciones.ips.slice(1).map((i) => esc(quitarHttp(i.url)) + ' (' + esc(i.iface) + ')').join(', ')}.` : '');
+    const qrUrl = ip ? ip + (qrPara === 't' ? '/tecnico' : '/') : '';
+    if (qrUrl !== qrHecho) { $('qr').innerHTML = qrUrl ? XRQR.svg(qrUrl, { tam: 210 }) : ''; qrHecho = qrUrl; }
+
+    // --- Consola
+    const c = d.consola;
+    $('dotMix').classList.toggle('on', c.conectada);
+    $('mixEstado').innerHTML = c.conectada ? '<span class="ok">Conectada</span>' : '<span class="avi">Buscando la consola…</span>';
+    $('mixDatos').innerHTML = (c.conectada || c.ip ? `
+      <dt>Nombre</dt><dd>${esc(c.nombre || '—')}</dd>
+      <dt>IP</dt><dd>${esc(c.ip || '—')}</dd>
+      <dt>Firmware</dt><dd>${esc(c.firmware || '—')}</dd>
+      <dt>Última respuesta</dt><dd>${hace(c.vista)}</dd>` : '')
+      + (c.conectada ? '' : '<dt>Consejo</dt><dd>Comprueba que este equipo está en la Wi-Fi de la consola (o en su misma red por cable).</dd>');
+
+    // --- Dispositivos
+    const devs = d.dispositivos;
+    $('nDev').textContent = `· ${devs.length}`;
+    $('devs').innerHTML = devs.length ? devs.map((v) => `<div class="dev"><b>${esc(v.equipo)}</b><span>${v.tecnico ? 'Técnico' : v.mix ? 'Mezcla ' + v.mix : 'Eligiendo mezcla'}</span><span>${esc(v.ip)}</span><span>${duracion(d.ahora - v.desde)}</span></div>`).join('')
+      : '<p class="nota">Nadie conectado todavía.</p>';
+
+    // --- Servicio
+    $('srvDatos').innerHTML = `
+      <dt>Versión</dt><dd>${esc(d.version)}</dd>
+      <dt>En marcha</dt><dd>${duracion(d.ahora - d.inicio)}</dd>
+      <dt>Puerto web</dt><dd>${d.puerto}</dd>
+      <dt>Nombre en la red</dt><dd>${d.mdns.activo ? '<span class="ok">' + esc(d.mdns.nombre) + '</span>' : esc(d.mdns.nombre || '—') + (d.mdns.error ? ' <span class="avi">(' + esc(d.mdns.error) + ')</span>' : '')}</dd>
+      <dt>Arranque automático</dt><dd>${d.supervisado ? '<span class="ok">Sí (servicio)</span>' : '<span class="avi">No: iniciado a mano</span>'}</dd>
+      <dt>Datos</dt><dd>${esc(d.datos)}</dd>
+      <dt>Sistema</dt><dd>${esc(d.plataforma)} · Node ${esc(d.node)}</dd>`;
+    $('btnReiniciar').hidden = !d.supervisado;
+
+    // --- Actualizaciones
+    const a = d.actualizacion;
+    $('actDatos').innerHTML = !a.repo ? '<dt>Repositorio</dt><dd><span class="avi">Sin configurar</span> ("github": "usuario/repo" en config.json)</dd>' : `
+      <dt>Repositorio</dt><dd>${esc(a.repo)}</dd>
+      <dt>Estado</dt><dd>${a.estado === 'buscando' ? 'Buscando…' : a.estado === 'descargando' ? 'Descargando…' : a.estado === 'reiniciando' ? 'Reiniciando…'
+        : a.nueva ? `<span class="avi">Versión ${esc(a.nueva.version)} disponible</span>` : a.error ? `<span class="avi">${esc(a.error)}</span>` : '<span class="ok">Al día</span>'}</dd>
+      <dt>Comprobado</dt><dd>${hace(a.comprobado)}</dd>`;
+    $('btnBuscar').hidden = !a.repo;
+    $('btnBuscar').disabled = a.estado !== 'inactivo';
+    $('btnVerAct').hidden = !a.nueva;
+    XRAviso.actualizar(a);
+
+    // --- Registro (sin perder la posición si se está leyendo más arriba)
+    const log = $('log');
+    const abajo = log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
+    log.innerHTML = d.registro.map((l) => `<span class="t">${new Date(l.t).toLocaleTimeString()}</span>  <span class="${l.error ? 'e' : ''}">${esc(l.l)}</span>`).join('\n');
+    if (abajo) log.scrollTop = log.scrollHeight;
+  }
+
+  $('qrM').onclick = () => { qrPara = 'm'; $('qrM').classList.add('on'); $('qrT').classList.remove('on'); ultimo && pintar(ultimo); };
+  $('qrT').onclick = () => { qrPara = 't'; $('qrT').classList.add('on'); $('qrM').classList.remove('on'); ultimo && pintar(ultimo); };
+  $('btnBuscar').onclick = async () => {
+    const r = await fetch('api/actualizacion', { method: 'POST', headers: cabeceras(), body: JSON.stringify({ accion: 'buscar' }) }).catch(() => null);
+    if (r && !r.ok) alert((await r.json().catch(() => ({}))).error || 'No se pudo buscar.');
+    cargar();
+  };
+  $('btnVerAct').onclick = () => ultimo && XRAviso.actualizar(ultimo.actualizacion, true);
+  $('btnReiniciar').onclick = async () => {
+    if (!confirm('¿Reiniciar el servidor?\n\nTodas las pantallas se reconectan solas en unos segundos. La consola sigue sonando.')) return;
+    await fetch('api/servidor/reiniciar', { method: 'POST', headers: cabeceras(), body: '{}' }).catch(() => null);
+    $('sub').textContent = 'Reiniciando…';
+  };
+  $('pinForm').onsubmit = async (e) => {
+    e.preventDefault();
+    pin = $('pin').value.trim();
+    const r = await fetch('api/servidor', { headers: cabeceras() }).catch(() => null);
+    if (r?.ok) { sessionStorage.setItem('xr-pin', pin); $('pinErr').textContent = ''; cargar(); }
+    else $('pinErr').textContent = 'PIN incorrecto.';
+  };
+
+  cargar();
+  setInterval(cargar, 2000);
+})();
+</script>
+</body>
+</html>

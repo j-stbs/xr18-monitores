@@ -5,7 +5,9 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "simulador": "node simulador.js"
+    "servicio": "node servicio.js",
+    "simulador": "node simulador.js",
+    "empaquetar:windows": "node herramientas/empaquetar-windows.js"
   },
   "license": "MIT"
 }

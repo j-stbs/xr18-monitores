@@ -16,6 +16,57 @@ El servidor cuenta como **un solo cliente** para la consola, se conecte quien se
 3. En esta carpeta: `npm start` (mejor `caffeinate -i npm start` para que el Mac no se duerma).
 4. La terminal muestra las direcciones de músicos y técnico, y cada dispositivo que se conecta.
 
+### En Windows 10/11 (instalador con arranque automático)
+
+1. En el Mac (o en cualquier equipo con Node.js): `npm run empaquetar:windows`.
+   Crea `dist/XR18Web-Windows-<versión>.zip` con la app y Node.js LTS para Windows (verificado con SHA-256).
+2. En el PC con Windows: descomprimir el ZIP y doble clic en **Instalar.cmd** (pide permisos de administrador).
+   El instalador pregunta el PIN, el nombre en la red (`mezcla` → `mezcla.local`), si evitar el reposo
+   y si abrir la vista del servidor al iniciar sesión. Instrucciones para quien instala: `windows/LEEME.txt`.
+3. Queda instalado:
+   - un **servicio** (tarea programada «Monitores XR18», cuenta SYSTEM) que arranca con Windows, sin iniciar sesión;
+     `servicio.js` vuelve a lanzar el servidor si se cae;
+   - la app en `C:\Program Files\XR18Web` y los datos en `C:\ProgramData\XR18Web`
+     (`config.json`, escenas y `registro\servidor.log`), con permisos solo para administradores;
+   - una regla del cortafuegos que solo admite la red local, y el puerto 80, para que la dirección no lleve `:8080`;
+   - el acceso «Monitores XR18 - Servidor» y una entrada en *Aplicaciones instaladas* (para desinstalar).
+4. Volver a ejecutar Instalar.cmd con un paquete nuevo actualiza la app y conserva la configuración y las escenas.
+
+### Direcciones fáciles y vista del servidor
+
+- El servidor responde por **mDNS** como `http://mezcla.local` (`"nombreRed"` en config.json; `""` lo desactiva).
+  Funciona en iPhone, iPad, Mac y Windows; en Android depende de la versión, por eso también se muestran la IP y un **QR**.
+- Si el puerto pedido está ocupado, el servidor usa el 8099 y lo avisa.
+- **Vista del servidor**: `http://localhost/servidor` desde el propio equipo (sin PIN) o desde otro con el PIN del técnico.
+  Muestra:
+  - la dirección grande y un QR para músicos y técnico;
+  - el estado de la consola (IP y firmware) y los dispositivos conectados;
+  - el estado del servicio, las actualizaciones y el registro en vivo;
+  - un botón para reiniciar el servidor.
+
+### Actualizaciones desde GitHub
+
+- Al arrancar y cada 6 h (cada 30 min si no hay internet), el servidor consulta la última *release* del repositorio.
+  El repositorio sale de `"repository"` en package.json o de `"github": "usuario/repo"` en config.json.
+  Si no hay *releases*, consulta la etiqueta `vX.Y.Z` más alta. Para un repositorio privado: `"githubToken"`.
+- Si hay una versión mayor que la de `package.json`, aparece **«Nueva versión disponible en GitHub»** con las notas.
+  Sale en la vista del técnico (tarjeta en la esquina y *Herramientas → Actualizaciones*) y en la del servidor.
+  **Nunca se instala sola**: solo con «Actualizar ahora».
+- Al actualizar:
+  - se descarga el ZIP de esa versión y se comprueba que su package.json coincide y que los `.js` compilan;
+  - se guarda una copia de la versión actual en `version-anterior/` y se escriben los archivos nuevos
+    (solo los `.js`, `.json` y `.md` de la raíz y `public/`; nunca `config.json`, `datos.json` ni las escenas);
+  - el servidor se reinicia y todas las pantallas se recargan solas;
+  - si la versión nueva no arranca 3 veces seguidas, `servicio.js` **vuelve sola a la anterior**, avisa,
+    y esa versión ya no se vuelve a ofrecer.
+- Solo se puede actualizar así cuando funciona como servicio. Una copia con `.git` (como la del Mac) se actualiza con `git pull`.
+- **Publicar una versión**:
+  1. sube `"version"` en package.json y haz un commit;
+  2. crea la etiqueta `vX.Y.Z` y súbela con `git push --tags`;
+  3. crea la *release* en GitHub; el texto que pongas es el que se ve en el aviso.
+
+  La etiqueta tiene que coincidir con package.json. Si no coincide, la actualización se rechaza.
+
 ## Músicos
 
 - Eligen su mezcla (se recuerda). Enlace directo: `http://IP:8080/?mix=3`.
@@ -136,13 +187,16 @@ estrecha de la XR18) en la **EQ de 6 bandas de esa salida**. Un par de mezclas e
 | Clave | Qué hace |
 |---|---|
 | `ipMezcladora` | IP de la XR18. Vacío = autodescubrimiento |
-| `puertoWeb` | Puerto de la página (8080) |
+| `puertoWeb` | Puerto de la página (8080; el instalador de Windows pone 80). Si está ocupado se usa el 8099 |
 | `mezclas` | Buses que se ofrecen a los músicos, por ejemplo `[1,2,3,4]` |
 | `canalesOcultos` | Tiras que los músicos no ven: `"ch09"`, `"aux"`, `"fx3"`… |
 | `permitirVolumenGeneral` | `false` para que los músicos no muevan el volumen general de su bus |
 | `estereo` | `false` (por defecto): mono. `true`: buses enlazados en la consola = mezcla estéreo con panorama |
 | `pinTecnico` | PIN del modo técnico. Vacío = modo técnico desactivado |
-| `audioUSB` | Opcional: `{"activo": true, "dispositivo": "XR18"}` para analizar por USB con ffmpeg |
+| `audioUSB` | Opcional: `{"activo": true, "dispositivo": "XR18"}` para analizar por USB con ffmpeg (solo macOS) |
+| `nombreRed` | Nombre mDNS: `"mezcla"` → `http://mezcla.local`. `""` lo desactiva |
+| `github` | `"usuario/repo"` para los avisos de versión nueva (si no está en package.json) |
+| `githubToken` | Opcional, solo para un repositorio privado |
 | `rtaSalidas` | Solo si el RTA usa otros números para las salidas (ver Detector de acoples) |
 | `rtaFuente`, `rtaDesplazamiento` | Solo si el diagnóstico indica que el RTA usa otra dirección |
 

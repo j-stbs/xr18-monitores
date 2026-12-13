@@ -12,8 +12,28 @@ const { oscMessage, parseOsc, parseMeterBlob } = require('./osc');
 const A = require('./analizador');
 const usb = require('./usb');
 const FB = require('./acoples');
+const upd = require('./actualizar');
 
-const config = JSON.parse(fs.readFileSync(process.env.XR_CONFIG || path.join(__dirname, 'config.json'), 'utf8'));
+// Últimas líneas del registro, para la vista del servidor (/servidor).
+const REGISTRO = [];
+for (const k of ['log', 'error']) {
+  const orig = console[k].bind(console);
+  console[k] = (...a) => {
+    const txt = a.map((x) => { if (typeof x === 'string') return x; if (x instanceof Error) return x.message; try { return JSON.stringify(x); } catch { return String(x); } }).join(' ');
+    for (const l of txt.split('\n')) if (l.trim()) REGISTRO.push({ t: Date.now(), error: k === 'error', l });
+    if (REGISTRO.length > 300) REGISTRO.splice(0, REGISTRO.length - 300);
+    orig(...a);
+  };
+}
+// Si lo lanza servicio.js y el supervisor desaparece, este proceso también se cierra.
+if (process.send) process.on('disconnect', () => process.exit(0));
+
+const CONFIG = process.env.XR_CONFIG || path.join(__dirname, 'config.json');
+if (!fs.existsSync(CONFIG)) {
+  fs.copyFileSync(path.join(__dirname, 'config.ejemplo.json'), CONFIG);
+  console.log(`Creado ${CONFIG} con los valores de ejemplo (PIN 1234: cámbialo).`);
+}
+const config = JSON.parse(fs.readFileSync(CONFIG, 'utf8').replace(/^﻿/, ''));
 // Mezclas válidas (1-6), sin repetidas y en orden.
 config.mezclas = [...new Set((Array.isArray(config.mezclas) ? config.mezclas : [1, 2, 3, 4, 5, 6]).map(Number))]
   .filter((n) => n >= 1 && n <= 6).sort((a, b) => a - b);
@@ -27,6 +47,10 @@ const RTA_FUENTE = config.rtaFuente || '/-stat/rta/source'; // confirmada con di
 const RTA_DESPLAZAMIENTO = Number(config.rtaDesplazamiento ?? 0);
 let mixerIp = process.env.XR_IP || config.ipMezcladora || null;
 let mixerName = '';
+let mixerFw = '';
+// Nombre en la red local: http://mezcla.local (mDNS). "nombreRed": "" lo desactiva.
+const NOMBRE_RED = String(config.nombreRed ?? 'mezcla').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 40);
+const INICIO = Date.now();
 
 // ---------------------------------------------------------------- Modelo de la XR18
 
@@ -184,6 +208,7 @@ udp.on('message', (buf, rinfo) => {
     }
     if (rinfo.address !== mixerIp) return;
     mixerName = `${msg.args[1]?.value || ''} (${msg.args[2]?.value || 'XR'})`.trim();
+    mixerFw = String(msg.args[3]?.value || '');
   }
   if (rinfo.address !== mixerIp) return;
   lastSeen = Date.now();
@@ -285,6 +310,107 @@ setInterval(() => {
 
 function statusPayload() {
   return { connected, mixerName: mixerName || mixerIp || '' };
+}
+
+// ---------------------------------------------------------------- Actualizaciones desde GitHub
+// Se buscan solas (al arrancar y cada 6 h), pero solo se instalan cuando el técnico lo pide.
+const DIR_DATOS = process.env.XR_DIR_DATOS || path.dirname(path.resolve(DATOS));
+const RESPALDO = path.join(DIR_DATOS, 'version-anterior');
+const SUPERVISADO = process.env.XR_SUPERVISADO === '1';
+const act = { repo: upd.repoDe(config), ultima: null, comprobado: 0, error: '', estado: 'inactivo' };
+const motivoNoAplicar = () => (fs.existsSync(path.join(__dirname, '.git'))
+  ? 'Esta copia es un repositorio git: actualízala con «git pull».'
+  : !SUPERVISADO ? 'El servidor no funciona como servicio: actualízalo a mano y reinícialo.' : '');
+
+function estadoActualizacion() {
+  const r = upd.estadoRespaldo(RESPALDO);
+  return {
+    repo: act.repo, actual: upd.VERSION, estado: act.estado, comprobado: act.comprobado, error: act.error,
+    nueva: act.ultima && { version: act.ultima.version, nombre: act.ultima.nombre, notas: act.ultima.notas, url: act.ultima.url, fecha: act.ultima.fecha },
+    motivo: motivoNoAplicar(),
+    // Aviso si el supervisor tuvo que volver atrás porque la versión nueva no arrancaba.
+    revertida: r?.estado === 'revertida' && Date.now() - r.revertida < 7 * 864e5 ? { de: r.a, a: r.de } : null,
+  };
+}
+const avisarActualizacion = () => broadcast('actualizacion', estadoActualizacion(), true);
+
+let timerAct = null;
+async function buscarActualizacion() {
+  clearTimeout(timerAct);
+  if (!act.repo || act.estado !== 'inactivo') return;
+  act.estado = 'buscando';
+  avisarActualizacion();
+  try {
+    const u = await upd.buscar(act.repo, config.githubToken);
+    // Una versión que ya se instaló y no arrancó no se vuelve a ofrecer (se espera a la siguiente).
+    const fallida = upd.estadoRespaldo(RESPALDO);
+    const descartada = fallida?.estado === 'revertida' && u && upd.cmpVer(u.version, fallida.a) === 0;
+    act.ultima = u && !descartada && upd.cmpVer(u.version, upd.VERSION) > 0 ? u : null;
+    act.error = '';
+    if (act.ultima) console.log(`Nueva versión disponible en GitHub: ${act.ultima.version} (instalada: ${upd.VERSION}).`);
+  } catch (e) {
+    act.error = /fetch failed|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ENETUNREACH|timeout|aborted/i.test(e.message + (e.cause?.code || ''))
+      ? 'Sin conexión a internet: se volverá a intentar.' : e.message;
+  }
+  act.comprobado = Date.now();
+  act.estado = 'inactivo';
+  avisarActualizacion();
+  timerAct = setTimeout(buscarActualizacion, act.error ? 30 * 60000 : 6 * 3600000); // sin internet: cada 30 min
+}
+if (act.repo) timerAct = setTimeout(buscarActualizacion, 20000);
+
+async function aplicarActualizacion() {
+  const u = act.ultima;
+  act.estado = 'descargando';
+  act.error = '';
+  avisarActualizacion();
+  try {
+    console.log(`Descargando la versión ${u.version} desde GitHub…`);
+    const archivos = await upd.preparar(u, config.githubToken);
+    upd.aplicar(archivos, RESPALDO, u.version);
+    console.log(`Versión ${u.version} instalada (${archivos.length} archivos). Reiniciando…`);
+    act.estado = 'reiniciando';
+    avisarActualizacion();
+    setTimeout(() => process.exit(0), 800); // servicio.js lo vuelve a lanzar con la versión nueva
+  } catch (e) {
+    act.estado = 'inactivo';
+    act.error = e.message;
+    console.error('Actualización fallida: ' + e.message);
+    avisarActualizacion();
+  }
+}
+
+// ---------------------------------------------------------------- Vista del servidor
+let puertoReal = WEB_PORT;
+let mdns = null;
+const esLocal = (req) => /^(127\.|::1$|::ffff:127\.)/.test(req.socket.remoteAddress || '');
+// Las peticiones locales sin PIN deben ser JSON: otra web abierta en este equipo no puede enviarlas sin permiso (CORS).
+const autorizadoServidor = (req) => pinOk(req) || (esLocal(req) && (req.method === 'GET' || /^application\/json/.test(req.headers['content-type'] || '')));
+const sufijoPuerto = () => (puertoReal === 80 ? '' : ':' + puertoReal);
+
+function direcciones() {
+  const ips = [];
+  for (const [iface, list] of Object.entries(os.networkInterfaces())) {
+    for (const i of list || []) if (i.family === 'IPv4' && !i.internal) ips.push({ ip: i.address, iface, mask: i.netmask });
+  }
+  const n = (ip) => ip.split('.').reduce((a, o) => ((a << 8) | Number(o)) >>> 0, 0);
+  const conConsola = (i) => mixerIp && ((n(i.ip) & n(i.mask)) >>> 0) === ((n(mixerIp) & n(i.mask)) >>> 0);
+  ips.sort((a, b) => conConsola(b) - conConsola(a));
+  return {
+    nombre: NOMBRE_RED && mdns?.estado().activo ? `http://${NOMBRE_RED}.local${sufijoPuerto()}` : '',
+    ips: ips.map((i) => ({ url: `http://${i.ip}${sufijoPuerto()}`, iface: i.iface, consola: !!conConsola(i) })),
+  };
+}
+
+function estadoServidor() {
+  return {
+    version: upd.VERSION, node: process.version, plataforma: `${os.type()} ${os.release()}`, equipo: os.hostname(),
+    inicio: INICIO, ahora: Date.now(), puerto: puertoReal, puertoPedido: WEB_PORT, supervisado: SUPERVISADO, datos: DIR_DATOS,
+    mdns: mdns ? mdns.estado() : { activo: false, nombre: NOMBRE_RED ? NOMBRE_RED + '.local' : '', error: NOMBRE_RED ? 'arrancando' : 'desactivado' },
+    direcciones: direcciones(), pinPorDefecto: PIN === '1234', tecnico: !!PIN,
+    consola: { conectada: connected, nombre: mixerName, ip: mixerIp || '', firmware: mixerFw, vista: lastSeen },
+    dispositivos: listaDispositivos(), actualizacion: estadoActualizacion(), registro: REGISTRO.slice(-150),
+  };
 }
 
 setInterval(() => { for (const c of clients) c.res.write(': ping\n\n'); }, 15000);
@@ -738,6 +864,7 @@ const server = http.createServer((req, res) => {
       },
       strips: STRIPS, meterMap: { bus: BUSES.map(BUS_METER), fxsend: FXS.map(FXSEND_METER), lr: LR_METER },
       grupos: datos.grupos, eqSlots: datos.eqSlots, acoples: estadoFbd(), muteNombres: datos.muteNombres, state, ...statusPayload(),
+      version: upd.VERSION,
     })}\n\n`);
     const who = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
     const cid = String(url.searchParams.get('cid') || '').replace(/[^a-z0-9]/gi, '').slice(0, 24) || crypto.randomUUID().slice(0, 8);
@@ -749,6 +876,7 @@ const server = http.createServer((req, res) => {
     if (client.tecnico) {
       res.write(`event: dispositivos\ndata: ${JSON.stringify(listaDispositivos())}\n\n`);
       res.write(`event: mensajes\ndata: ${JSON.stringify(estadoMensaje())}\n\n`);
+      res.write(`event: actualizacion\ndata: ${JSON.stringify(estadoActualizacion())}\n\n`);
     } else if (ultimoMensaje && Date.now() - ultimoMensaje.t < 10 * 60000 && paraCliente(ultimoMensaje, client) && !ultimoMensaje.vistos.has(cid)) {
       res.write(`event: mensaje\ndata: ${JSON.stringify(mensajePublico(ultimoMensaje))}\n\n`); // se perdió el aviso por reconectar
     }
@@ -1058,9 +1186,48 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // Vista del servidor: sin PIN desde este mismo equipo; desde otro, con el PIN del técnico.
+  if (url.pathname === '/api/servidor' && req.method === 'GET') {
+    if (!autorizadoServidor(req)) { setTimeout(() => res.writeHead(403).end(), req.headers['x-pin'] ? 800 : 0); return; } // frena los intentos a ciegas
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(estadoServidor()));
+    return;
+  }
+  if (url.pathname === '/api/servidor/reiniciar' && req.method === 'POST') {
+    if (!autorizadoServidor(req)) { res.writeHead(403).end(); return; }
+    if (!SUPERVISADO) { res.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Solo se puede reiniciar cuando funciona como servicio.' })); return; }
+    console.log('Reinicio pedido desde la vista del servidor.');
+    res.writeHead(204).end();
+    setTimeout(() => process.exit(0), 500);
+    return;
+  }
+  if (url.pathname === '/api/actualizacion' && req.method === 'POST') {
+    if (!autorizadoServidor(req)) { res.writeHead(403).end(); return; }
+    readJson(req, (b) => {
+      const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+      if (!act.repo) return json(409, { error: 'No hay repositorio de GitHub configurado ("github": "usuario/repo" en config.json).' });
+      if (b?.accion === 'buscar') {
+        if (act.estado !== 'inactivo') return json(409, { error: 'Ya hay una operación en curso.' });
+        buscarActualizacion();
+        return json(202, estadoActualizacion());
+      }
+      if (b?.accion === 'aplicar') {
+        const motivo = motivoNoAplicar();
+        if (motivo) return json(409, { error: motivo });
+        if (!act.ultima) return json(409, { error: 'No hay ninguna versión nueva.' });
+        if (act.estado !== 'inactivo') return json(409, { error: 'Ya hay una operación en curso.' });
+        aplicarActualizacion();
+        return json(202, estadoActualizacion());
+      }
+      json(400, { error: 'Acción no válida.' });
+    });
+    return;
+  }
+
   // Archivos estáticos
   let rel = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname).replace(/^\/+/, '');
   if (rel === 'tecnico') rel = 'tecnico.html';
+  if (rel === 'servidor') rel = 'servidor.html';
   const file = path.join(PUBLIC, rel);
   if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403).end(); return; }
   fs.readFile(file, (err, data) => {
@@ -1070,14 +1237,28 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(WEB_PORT, () => {
-  const ips = [];
-  for (const list of Object.values(os.networkInterfaces())) {
-    for (const i of list || []) if (i.family === 'IPv4' && !i.internal) ips.push(i.address);
+// Si el puerto pedido (80 en Windows) está ocupado por otro programa, se usa el 8099.
+const PUERTO_ALT = 8099;
+server.on('error', (e) => {
+  if ((e.code === 'EADDRINUSE' || e.code === 'EACCES') && puertoReal !== PUERTO_ALT) {
+    console.error(`El puerto ${puertoReal} no está disponible (${e.code === 'EACCES' ? 'sin permiso' : 'lo usa otro programa'}): se usa el ${PUERTO_ALT}.`);
+    puertoReal = PUERTO_ALT;
+    server.listen(puertoReal);
+    return;
   }
-  console.log('\nMonitores XR18 en marcha.');
-  console.log('  Músicos:  ' + ips.map((ip) => `http://${ip}:${WEB_PORT}`).join('  '));
-  console.log('  Técnico:  ' + (PIN ? ips.map((ip) => `http://${ip}:${WEB_PORT}/tecnico`).join('  ') : 'desactivado (pon un "pinTecnico" en config.json)'));
+  console.error(`No se pudo abrir el puerto ${puertoReal}: ${e.message}`);
+  process.exit(1);
+});
+
+server.on('listening', () => {
+  if (NOMBRE_RED && !mdns) mdns = require('./mdns').iniciar(NOMBRE_RED, (l) => console.log(l));
+  const ips = direcciones().ips.map((i) => i.url);
+  const p = sufijoPuerto();
+  console.log(`\nMonitores XR18 ${upd.VERSION} en marcha.`);
+  console.log('  Músicos:  ' + [NOMBRE_RED && `http://${NOMBRE_RED}.local${p}`, ...ips].filter(Boolean).join('  '));
+  console.log('  Técnico:  ' + (PIN ? `…/tecnico  (p. ej. ${ips[0] || 'http://localhost' + p}/tecnico)` : 'desactivado (pon un "pinTecnico" en config.json)'));
+  console.log(`  Servidor: http://localhost${p}/servidor  (estado, direcciones, QR y actualizaciones)`);
   if (PIN === '1234') console.log('  ⚠  Cambia el PIN por defecto (1234) en config.json.');
   console.log(mixerIp ? `\nBuscando la mezcladora en ${mixerIp}…` : '\nBuscando la mezcladora en la red (autodescubrimiento)…');
 });
+server.listen(WEB_PORT);

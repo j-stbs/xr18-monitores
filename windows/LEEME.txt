@@ -1,0 +1,44 @@
+MONITORES XR18 · Instalación en Windows 10/11
+==============================================
+
+Instalar
+--------
+1. Descomprime este ZIP completo (clic derecho → "Extraer todo…"). No lo ejecutes desde dentro del ZIP.
+2. Doble clic en Instalar.cmd y acepta el aviso de permisos de administrador.
+   Si Windows dice "Windows protegió su PC": "Más información" → "Ejecutar de todas formas".
+3. El instalador pregunta:
+   - el PIN del técnico (4 a 8 cifras);
+   - el nombre en la red (por defecto "mezcla": se entrará con mezcla.local);
+   - si quieres evitar que el equipo entre en reposo (recomendado);
+   - si quieres que la vista del servidor se abra al iniciar sesión.
+4. Al terminar se abre la vista del servidor con las direcciones y un código QR.
+
+Qué queda instalado
+-------------------
+- Un servicio que arranca con Windows, incluso antes de iniciar sesión, y se vuelve a lanzar solo si se cae.
+  Es la tarea programada "Monitores XR18".
+- La app, en C:\Program Files\XR18Web.
+- La configuración, las escenas y el registro, en C:\ProgramData\XR18Web.
+  Para editar config.json hace falta un Bloc de notas abierto como administrador.
+- Una regla del cortafuegos que solo deja entrar a equipos de la red local.
+- El acceso directo "Monitores XR18 - Servidor" en el escritorio y en el menú Inicio.
+
+Cómo entran los músicos
+-----------------------
+Conectados a la Wi-Fi de la consola, escriben en el navegador:
+    mezcla.local/        (iPhone, iPad, Mac, Windows; muchos Android)
+    o la dirección con números que muestra la vista del servidor (sirve en todos)
+o escanean el QR de la vista del servidor. Para el técnico se añade /tecnico al final.
+Consejo: si el equipo recibe siempre la misma IP, esa dirección se puede apuntar en un papel en el escenario.
+
+Actualizaciones
+---------------
+Si el equipo tiene internet, el servidor mira cada 6 horas si hay una versión nueva en GitHub.
+Si la hay, avisa en la vista del técnico y en la del servidor. Solo se instala cuando se pulsa "Actualizar ahora".
+Se guarda una copia de la versión anterior y, si la nueva no arranca, se vuelve a ella automáticamente.
+Volver a ejecutar Instalar.cmd con un paquete nuevo también actualiza, y conserva la configuración y las escenas.
+
+Desinstalar
+-----------
+Desinstalar.cmd, o Configuración → Aplicaciones → "Monitores XR18".
+La configuración y las escenas solo se borran si lo confirmas.

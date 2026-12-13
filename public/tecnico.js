@@ -1035,7 +1035,11 @@
     ['Historial y deshacer', () => openHistorial()],
     ['Escenas', () => $('btnEsc').onclick()],
     ['Grupos', () => $('btnGroups').onclick()],
+    ['Actualizaciones', () => XRAviso.actualizar(S.actualizacion, true), () => (S.actualizacion?.nueva ? 'nueva' : null)],
   ];
+  // Aviso de nueva versión en GitHub (lo busca el servidor; instalar solo cuando el técnico lo pide).
+  XRAviso.montar({ peticion: (accion) => XR.post('api/actualizacion', { accion }) });
+  XR.on('actualizacion', () => XRAviso.actualizar(S.actualizacion));
   function closeMenu() { $('toolsMenu').hidden = true; $('btnTools').classList.remove('on'); }
   $('btnTools').onclick = (e) => {
     e.stopPropagation();
