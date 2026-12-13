@@ -98,7 +98,7 @@ function leerZip(buf) {
 
 // Descarga la versión y devuelve [{ rel, datos }] con los archivos de la app, ya comprobados.
 async function preparar(info, token) {
-  const r = await gh(info.zip, token, 'application/octet-stream');
+  const r = await gh(info.zip, token);
   if (!r.ok) throw new Error(`No se pudo descargar la versión ${info.version} (GitHub respondió ${r.status}).`);
   const zip = leerZip(Buffer.from(await r.arrayBuffer()));
   // El ZIP de GitHub lo mete todo en una carpeta "usuario-repo-commit/".
