@@ -1,0 +1,182 @@
+# Monitores XR18
+
+Web para la Behringer XR18 con dos modos:
+
+- **Músicos** (`http://IP:8080`): cada uno ajusta **solo su propia mezcla de in-ears** desde el móvil.
+  No pueden tocar el PA, los nombres ni la mezcla de otro: el servidor bloquea cualquier otro cambio.
+- **Técnico** (`http://IP:8080/tecnico`, con PIN): control completo, como la MIX-APP pero desde el navegador.
+
+El servidor cuenta como **un solo cliente** para la consola, se conecte quien se conecte.
+
+## Puesta en marcha
+
+1. El ordenador con Node.js tiene que estar en la misma red que la XR18. Lo ideal es un router dedicado
+   conectado a la XR18 por cable: la WiFi propia de la consola puede no dejar que los móviles vean el ordenador.
+2. **Cambia el PIN** en `config.json` (`"pinTecnico"`).
+3. En esta carpeta: `npm start` (mejor `caffeinate -i npm start` para que el Mac no se duerma).
+4. La terminal muestra las direcciones de músicos y técnico, y cada dispositivo que se conecta.
+
+## Músicos
+
+- Eligen su mezcla (se recuerda). Enlace directo: `http://IP:8080/?mix=3`.
+- **Móvil en vertical**: lista, una fila por canal con fader horizontal, medidor y dB; el volumen general queda fijo abajo.
+- **Tablet / ordenador** (y móvil en horizontal): tiras verticales por **páginas**, sin scroll horizontal.
+  Barra superior: ‹ › (o deslizar, o flechas del teclado), grupos para saltar a su página y **Todos**
+  para ver todos los canales a la vez (tiras más estrechas, en 1–3 filas).
+- En cualquier fader **hay que arrastrar**: un toque accidental no cambia nada. Rueda del ratón en ordenador.
+- ★ fija "mis canales" en un grupo al principio. Desde el enlace: `?mix=5&fav=ch13,ch14` (ideal para un QR).
+- Grupos plegables (toca el nombre vertical del grupo), botón **Compacta** y ⛶ pantalla completa.
+  En iPhone: Compartir → *Añadir a pantalla de inicio*.
+
+## Técnico (PIN)
+
+- **Capas**: Principal (LR), Mezcla 1–6 y FX 1–4. Los faders controlan lo que elijas.
+  Tiras por páginas en cualquier pantalla (en el móvil, unas 4 por página), con **Todos** en tablet/PC.
+- **Editor de canal** (toca el nombre de un canal): a la izquierda el fader del canal en la capa elegida
+  (en el móvil, arriba en horizontal) con M/S; abajo, la **barra de canales** con su medidor y mute para
+  saltar a otro canal sin cerrar (se queda en la misma pestaña). También ‹ › en la cabecera o ← →.
+  Las pestañas Gate/EQ/Compresor llevan un punto verde si ese bloque está encendido.
+  Mute (M), solo (S) y panorama por tira; buses, FX sends y Main LR.
+- **Toca el nombre de un canal** para abrir su panel:
+  - Entrada: ganancia, 48V, polaridad, HPF.
+  - Entrada: medidor grande de nivel para ajustar la ganancia (zona recomendada de picos: −18 a −6 dB).
+  - Gate y compresor, con gráfica de transferencia y el nivel en vivo.
+  - EQ de 4 bandas con curva (arrastra los puntos) y **RTA** del canal superpuesto.
+  - Nombre y color del canal (se guardan en la consola).
+- Toca el nombre de un bus o FX para renombrarlo y cambiar su color.
+- **Grupos**: crea y nombra grupos (Batería, Voces…) y asigna canales. Se guardan en `datos.json`
+  y los ven también los músicos.
+- La app usa siempre el modo oscuro (mejor en escenario).
+
+## Herramientas para el directo (técnico)
+
+En la cabecera, **Herramientas ▾** (☰ en el móvil):
+
+- **Mensajes a músicos**: texto libre o frases rápidas ("Siguiente canción"…), para todos, una mezcla o un
+  dispositivo. Al músico le aparece a pantalla completa hasta que pulsa *Entendido*; el técnico ve quién lo vio.
+- **Dispositivos**: quién está conectado, con qué equipo, en qué mezcla y desde cuándo, y qué mezclas no tienen a nadie.
+- **Asistente de ganancia**: mide el pico de cada entrada mientras tocan y propone la ganancia para dejarlo en
+  −12 dB (o −18 dB con más margen). Aplica solo a los canales marcados.
+- **Historial y deshacer**: cada cambio con quién lo hizo (técnico o la mezcla del músico) y un botón para
+  deshacerlo. Un arrastre de fader es un solo cambio. También anota escenas cargadas y muescas del detector de acoples.
+- **Escenas** y **Grupos** (que ahora incluye los nombres de los grupos de mute).
+
+Además:
+- **Aviso de saturación**: ⚠ en la tira (y en el nombre de su grupo arriba) durante 15 s cuando un canal o salida llega a −1 dBFS.
+- **DCA** (capa Principal, grupo "DCA") y **grupos de mute** (botones "Mute" junto a las páginas). Qué canales van
+  en cada uno: editor de canal → pestaña **Asignar**. Un canal silenciado por un grupo se ve atenuado.
+  Direcciones por confirmar con la consola real: `node diagnostico.js` las prueba.
+
+## Escenas (técnico)
+
+Botón **Escenas**: guarda la escena actual con un nombre, la descarga como archivo (`.xr18.json`), sube un archivo
+descargado antes y la carga en la consola. Al cargar eliges qué partes aplicar: nombres y colores, Main LR,
+mezclas de monitores, procesado de canales, EQ de salidas, ganancia y 48V (desmarcado por defecto) y los grupos y
+EQ 1/EQ 2 de la app. Antes de cargar se guarda sola una copia "Antes de cargar…" para poder volver atrás.
+Las escenas viven en la carpeta `escenas/` junto al servidor (o `XR_ESCENAS`). Son de esta app: no son los
+snapshots internos de la XR18 ni los `.scn` de X AIR Edit.
+
+## Analizador
+
+El servidor analiza el espectro del canal abierto en el panel.
+
+- **Fuente**: por defecto, el RTA de la consola por WiFi. Si el Mac está conectado por USB a la XR18
+  y `audioUSB.activo` es `true`, usa el audio por USB a más resolución (necesita `brew install ffmpeg`).
+- **EQ → Analizador**: espectro promediado detrás de la curva. Los picos que sobresalen salen marcados
+  en rojo y como botones "Cortar −5 dB", que colocan una banda estrecha en esa frecuencia.
+- En la EQ y en el asistente, cada banda se dibuja en su color además de la curva total, para ver qué hace cada una.
+- **Asistente ✦**: elige perfil (voz cantada, coros, habla), pulsa *Escuchar* mientras el músico canta
+  (4–20 s) y revisa la propuesta de HPF, EQ y compresor. Desmarca lo que no quieras y aplica.
+- Tanto "Cortar" como "Aplicar" tienen **Deshacer** (vuelve a los valores de antes).
+- Es un punto de partida: escucha siempre el resultado.
+
+## EQ 1 / EQ 2 por canal
+
+Para cuando dos personas usan el mismo micrófono (por ejemplo, el pastor y otra cantante).
+
+- En la pestaña **EQ** del canal: botones **EQ 1** y **EQ 2**, cada uno con su nombre ("Pastor", "Ana").
+- Cada EQ guarda las 4 bandas y el paso alto. Al cambiar, el ajuste actual queda guardado y se carga el otro.
+- La primera vez, EQ 2 empieza como copia de EQ 1.
+- Si un canal tiene las dos, su tira muestra cuál está activa (o su nombre).
+- Se guardan en `datos.json`.
+
+## Detector de acoples (en las salidas)
+
+Botón **Acoples** en la cabecera. Funciona como un *feedback destroyer* en cada salida:
+**Main LR y Mezclas 1–6**, cada una con su propio detector y sus muescas estrechas (Q 10, la más
+estrecha de la XR18) en la **EQ de 6 bandas de esa salida**. Un par de mezclas enlazadas cuenta como una salida estéreo.
+
+- Activa o desactiva cada salida con su casilla. Las de in-ears no acoplan por el aire:
+  desactivarlas hace que las demás se revisen más a menudo.
+- El RTA de la consola analiza una fuente cada vez, así que el servidor **rota** por las salidas activas
+  (~1,3 s cada una; más si ve un pico sospechoso). Al **mover el fader** de una salida, se queda escuchándola unos segundos.
+- **Situación**: *Prueba de sonido* (sin música, más sensible) o *En vivo* (más exigente, para no confundir notas largas).
+- **Modo**: *Proponer* (confirmas cada corte) o *Automático*.
+- Solo usa bandas libres (a 0 dB, que no sean low/high cut); nunca toca las que ya tienes ajustadas.
+- Primer corte −6 dB; si el acople sigue, se profundiza de 3 en 3 hasta la profundidad máxima elegida.
+- **Ring-out en la prueba de sonido**: sin música, sube poco a poco el fader de una salida hasta que acople;
+  el detector lo localiza y corta. Repite hasta tener margen, salida por salida.
+- Panel compacto: una fila por salida con sus 6 bandas de EQ como casillas. Naranja = muesca del detector
+  (frecuencia y dB), gris = banda que usas tú (no se toca), vacía = libre. Los acoples pendientes aparecen en la fila.
+- Toca una muesca naranja para quitarla, o **Borrar todas las muescas**. Lo quitado no se vuelve a cortar
+  durante 20 s (en *Auto*, si el acople sigue después, vuelve a cortarlo). Las bandas del detector se recuerdan en `datos.json`.
+- El zumbido de la red eléctrica (100/120 y 200/240 Hz) no cuenta como acople salvo que esté creciendo.
+- Si estaba en marcha, sigue en marcha al reiniciar el servidor.
+- La frecuencia se calcula con precisión (interpolación del pico), pero la XR18 la ajusta en pasos de
+  ~1/20 de octava, así que se muestra también la frecuencia real de la muesca.
+- Mientras el detector está activo, el analizador de los canales (EQ y asistente) no está disponible.
+- Números de fuente del RTA de la XR18 (comprobados con la MIX-APP): canales 1–16 = 0–15, Bus 1–6 = 21–26,
+  Main LR = 31. Si otro firmware los cambiara, se corrigen con `rtaSalidas` en `config.json`, por ejemplo
+  `"rtaSalidas": {"lr": 31, "b1": 21}`. Las salidas deben tener la EQ en modo paramétrico (PEQ).
+- Si alguien abre el RTA en la MIX-APP o en X AIR Edit mientras el detector está activo, los dos se
+  pelean por la fuente del RTA: mejor no usarlo a la vez.
+
+## config.json
+
+| Clave | Qué hace |
+|---|---|
+| `ipMezcladora` | IP de la XR18. Vacío = autodescubrimiento |
+| `puertoWeb` | Puerto de la página (8080) |
+| `mezclas` | Buses que se ofrecen a los músicos, por ejemplo `[1,2,3,4]` |
+| `canalesOcultos` | Tiras que los músicos no ven: `"ch09"`, `"aux"`, `"fx3"`… |
+| `permitirVolumenGeneral` | `false` para que los músicos no muevan el volumen general de su bus |
+| `estereo` | `false` (por defecto): mono. `true`: buses enlazados en la consola = mezcla estéreo con panorama |
+| `pinTecnico` | PIN del modo técnico. Vacío = modo técnico desactivado |
+| `audioUSB` | Opcional: `{"activo": true, "dispositivo": "XR18"}` para analizar por USB con ffmpeg |
+| `rtaSalidas` | Solo si el RTA usa otros números para las salidas (ver Detector de acoples) |
+| `rtaFuente`, `rtaDesplazamiento` | Solo si el diagnóstico indica que el RTA usa otra dirección |
+
+## Diagnóstico con la consola real
+
+Algunas direcciones OSC (RTA, solo) no se han podido probar sin la consola. Con la XR18 en la red:
+
+```
+node diagnostico.js
+```
+
+Busca la consola en la red (o pásale la IP: `node diagnostico.js 10.0.0.25`). La XR18 solo está en
+192.168.1.1 cuando ella crea su propio WiFi; conectada a un router tiene otra IP, que el servidor
+muestra al conectar. Solo lee, no cambia nada.
+
+Para averiguar qué número de fuente del RTA corresponde a cada canal y salida:
+
+```
+node diagnostico.js rta
+```
+
+Muestra el número cada vez que cambia. Cambia la fuente del RTA en X AIR Edit o en la app (Canal 1, Canal 2,
+Bus 1, Bus 2, Bus 6, Main LR) y anota qué número sale con cada una. También solo lee.
+
+Si X AIR Edit no deja elegir una fuente, `node diagnostico.js rta-prueba` prueba los números 0–47
+directamente: cuáles acepta la consola y qué señal ve el RTA en cada uno (compara con los medidores).
+Este modo sí cambia la fuente del RTA durante unos 40 s, y al terminar deja la que había. Conviene
+que suene música por las salidas (los amplificadores pueden estar apagados). Marca con ✅/❌ qué responde la consola.
+
+## Probar sin consola
+
+`npm run simulador` en una terminal y `XR_IP=127.0.0.1 npm start` en otra.
+
+## Notas
+
+- Para que los músicos oigan bien su mezcla, los envíos de sus buses deberían estar en *pre-fader*.
+- Los cambios hechos desde la MIX-APP se ven en tiempo real aquí, y al revés.

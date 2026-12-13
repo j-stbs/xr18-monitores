@@ -1,0 +1,16 @@
+{
+  "ipMezcladora": "",
+  "puertoWeb": 8080,
+  "mezclas": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+  ],
+  "canalesOcultos": [],
+  "permitirVolumenGeneral": true,
+  "estereo": false,
+  "pinTecnico": "1234"
+}

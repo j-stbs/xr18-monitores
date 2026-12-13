@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#111214">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="estilo.css">
+<title>Mi mezcla</title>
+</head>
+<body>
+<header>
+  <span class="dot" id="dot" title="Conexión con la mezcladora"></span>
+  <h1 id="title">Monitores<small id="subtitle">Conectando…</small></h1>
+  <button id="btnMix" hidden>Cambiar</button>
+  <button id="btnCompact" title="Vista compacta">Compacta</button>
+  <button id="btnFs" title="Pantalla completa">⛶</button>
+</header>
+<div class="banner" id="banner"></div>
+<div class="stage" id="main"></div>
+
+<script src="comun.js"></script>
+<script>
+{
+  const { S, el, $ } = XR;
+  const pad2 = XR.pad2;
+  let mix = Number(new URLSearchParams(location.search).get('mix')) || Number(localStorage.getItem('mix')) || 0;
+
+  const narrow = matchMedia('(max-width: 600px)');
+  narrow.addEventListener('change', () => render());
+  const favKey = () => 'fav-' + mix;
+  const getFavs = () => { try { return JSON.parse(localStorage.getItem(favKey()) || '[]'); } catch { return []; } };
+  const setFavs = (a) => localStorage.setItem(favKey(), JSON.stringify(a));
+
+  // Estéreo: solo si está activado en config.json Y el par de buses está enlazado en la consola.
+  const linked = (b) => {
+    const odd = b % 2 ? b : b - 1;
+    return !!S.cfg && S.cfg.estereo && S.state[`/config/buslink/${odd}-${odd + 1}`] === 1 && S.cfg.mezclas.includes(odd);
+  };
+  const isStereo = () => linked(mix);
+  const mixLabel = (b) => linked(b) ? `Mezcla ${b}-${b + 1}` : `Mezcla ${b}`;
+
+  // Enlace con favoritos ya marcados: ?mix=5&fav=ch13,ch14
+  {
+    const fav = new URLSearchParams(location.search).get('fav');
+    if (mix && fav) setFavs(fav.split(',').filter(Boolean));
+  }
+
+  function updateHeader() {
+    if (mix) {
+      $('title').firstChild.textContent = XR.busName(mix);
+      $('subtitle').textContent = `${mixLabel(mix)}${isStereo() ? ' · estéreo' : ''} · ${S.mixerName || 'XR18'}`;
+    } else {
+      $('title').firstChild.textContent = 'Monitores';
+      $('subtitle').textContent = 'Elige tu mezcla';
+    }
+    $('btnMix').hidden = !mix;
+    document.title = mix ? XR.busName(mix) : 'Mi mezcla';
+  }
+
+  function render() {
+    if (!S.cfg) return;
+    if (mix && (!S.cfg.mezclas.includes(mix) && !(linked(mix) && mix % 2 === 0))) mix = 0;
+    if (mix && linked(mix) && mix % 2 === 0) mix -= 1; // un bus par enlazado se maneja desde el impar
+    XR.resetWatches();
+    updateHeader();
+    const main = $('main');
+    main.innerHTML = '';
+    main.classList.remove('vlist');
+
+    if (!mix) {
+      const pick = el('div', 'pick');
+      for (const b of S.cfg.mezclas) {
+        if (b % 2 === 0 && linked(b)) continue;
+        const btn = el('button');
+        btn.style.setProperty('--c', XR.colorOf(S.state[`/bus/${b}/config/color`] ?? 0).c);
+        btn.innerHTML = `<span>${mixLabel(b)}${linked(b) ? '<i class="badge">ESTÉREO</i>' : ''}</span>`;
+        btn.append(XR.busName(b));
+        btn.onclick = () => choose(b);
+        pick.append(btn);
+      }
+      main.append(pick);
+      return;
+    }
+
+    // Móvil en vertical: lista de filas con fader horizontal. Tablet/PC: tiras verticales por páginas.
+    const lista = narrow.matches;
+    const favs = getFavs();
+    const make = (s) => (lista ? XR.row : XR.strip)({
+      name: XR.stripName(s), color: XR.stripColor(s),
+      addr: `${s.base}/mix/${pad2(mix)}/level`, meter: s.meter,
+      muteAddr: s.base + '/mix/on', muteMode: 'tag',
+      panAddr: isStereo() ? `${s.base}/mix/${pad2(mix)}/pan` : null,
+      star: {
+        on: favs.includes(s.id),
+        toggle: () => { const f = getFavs(); setFavs(f.includes(s.id) ? f.filter((x) => x !== s.id) : [...f, s.id]); render(); },
+      },
+    });
+    const hidden = S.cfg.canalesOcultos;
+    const mine = favs.map((id) => S.strips.find((s) => s.id === id)).filter((s) => s && !hidden.includes(s.id));
+    const groups = [];
+    if (mine.length) groups.push({ nombre: 'Mis canales', items: mine.map(make) });
+    for (const g of XR.groupedStrips((s) => !hidden.includes(s.id) && !favs.includes(s.id))) {
+      groups.push({ nombre: g.nombre, items: g.items.map(make) });
+    }
+    const general = S.cfg.permitirVolumenGeneral && {
+      name: XR.busName(mix), sub: 'General', color: S.state[`/bus/${mix}/config/color`] ?? 0,
+      addr: `/bus/${mix}/mix/fader`, meter: S.meterMap.bus[mix - 1], master: true,
+    };
+    main.classList.toggle('vlist', lista);
+    $('btnCompact').hidden = lista;
+    if (lista) {
+      main.append(XR.list(groups, 'm'));
+      if (general) { const f = el('div', 'lmaster'); f.append(XR.row(general)); main.append(f); }
+      return;
+    }
+    const masters = el('div', 'masters');
+    if (general) masters.append(XR.strip(general));
+    XR.paged(main, 'm' + mix, groups, masters);
+  }
+
+  // Mensajes del técnico: aviso a pantalla completa hasta que el músico pulsa "Entendido".
+  XR.on('mensaje', (m) => {
+    document.querySelector('.msgover')?.remove();
+    const over = el('div', 'msgover');
+    const card = el('div', 'msgcard');
+    const hora = new Date(m.t).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
+    const ok = el('button', '', 'Entendido');
+    ok.onclick = () => { XR.post('api/visto', { cid: XR.cid, id: m.id }); over.remove(); };
+    card.append(el('small', '', `Técnico · ${hora}`), el('p', '', m.texto), ok);
+    over.append(card);
+    document.body.append(over);
+    try { navigator.vibrate?.([120, 80, 120]); } catch {}
+  });
+
+  function choose(b) {
+    mix = b;
+    XR.presencia(b);
+    if (b) localStorage.setItem('mix', b); else localStorage.removeItem('mix');
+    const u = new URL(location.href);
+    if (b) u.searchParams.set('mix', b); else u.searchParams.delete('mix');
+    u.searchParams.delete('fav');
+    history.replaceState(null, '', u);
+    render();
+  }
+
+  $('btnMix').onclick = () => choose(0);
+  XR.compactButton($('btnCompact'));
+  XR.fullscreenButton($('btnFs'), () => alert('En iPhone: pulsa Compartir → "Añadir a pantalla de inicio" y ábrela desde el icono para verla a pantalla completa.'));
+  XR.on('structure', render);
+  XR.on('status', updateHeader);
+  XR.connect(false, mix);
+}
+</script>
+</body>
+</html>

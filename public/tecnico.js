@@ -1,0 +1,1437 @@
+'use strict';
+// Modo técnico: control completo de la consola (protegido por PIN).
+{
+  const { S, el, $, pad2, clamp } = XR;
+  let layer = localStorage.getItem('tec-layer') || 'lr'; // 'lr' | 'b1'..'b6' | 'f1'..'f4'
+  let authed = false;
+
+  // Solo: /-stat/solosw/NN. Numeración POR VERIFICAR con diagnostico.js:
+  // 01-16 canales, 17 aux, 18-21 FX 1-4, 22-27 buses, 28-31 FX sends, 32 LR.
+  const SOLO = {
+    strip: (s) => '/-stat/solosw/' + pad2(s.kind === 'ch' ? Number(s.id.slice(2)) : s.id === 'aux' ? 17 : 17 + Number(s.id.slice(2))),
+    bus: (b) => '/-stat/solosw/' + pad2(21 + b),
+    fxsend: (f) => '/-stat/solosw/' + pad2(27 + f),
+    lr: '/-stat/solosw/32',
+  };
+
+  const linked = (b) => { const o = b % 2 ? b : b - 1; return S.state[`/config/buslink/${o}-${o + 1}`] === 1; };
+  const fxName = (f) => S.state[`/fxsend/${f}/config/name`] || `FX ${f}`;
+
+  // ---------------------------------------------------------------- PIN
+  function pinScreen(msg) {
+    authed = false;
+    ['layer', 'btnTools', 'btnFbd', 'btnOut'].forEach((id) => ($(id).hidden = true));
+    const main = $('main');
+    main.innerHTML = '';
+    const box = el('form', 'pinbox');
+    box.innerHTML = '<h2>Modo técnico</h2><p>Introduce el PIN para controlar la consola completa.</p>';
+    const inp = el('input');
+    inp.type = 'password'; inp.inputMode = 'numeric'; inp.autocomplete = 'current-password'; inp.placeholder = 'PIN';
+    const err = el('div', 'err', msg || '');
+    const ok = el('button', 'primary', 'Entrar');
+    box.append(inp, err, ok);
+    box.onsubmit = async (e) => {
+      e.preventDefault();
+      ok.disabled = true; err.textContent = '';
+      if (await XR.login(inp.value)) { XR.setPin(inp.value); authed = true; render(); }
+      else { err.textContent = 'PIN incorrecto.'; ok.disabled = false; inp.select(); }
+    };
+    main.append(box);
+    setTimeout(() => inp.focus(), 50);
+  }
+
+  // ---------------------------------------------------------------- Capas
+  function layers() {
+    const out = [{ v: 'lr', t: 'Principal (LR)' }];
+    for (let b = 1; b <= 6; b++) {
+      if (b % 2 === 0 && linked(b)) continue;
+      out.push({ v: 'b' + b, t: `${linked(b) ? `Mezcla ${b}-${b + 1}` : `Mezcla ${b}`} · ${XR.busName(b)}` });
+    }
+    for (let f = 1; f <= 4; f++) out.push({ v: 'f' + f, t: `FX ${f} · ${fxName(f)}` });
+    return out;
+  }
+
+  function fillLayerSelect() {
+    const sel = $('layer');
+    const ls = layers();
+    if (!ls.some((l) => l.v === layer)) layer = 'lr';
+    sel.innerHTML = '';
+    for (const l of ls) { const o = el('option', '', l.t); o.value = l.v; sel.append(o); }
+    sel.value = layer;
+    sel.hidden = false;
+  }
+
+  function stripFor(s) {
+    const kind = layer[0], n = Number(layer.slice(1));
+    let addr, panAddr = null;
+    if (kind === 'l') { addr = s.base + '/mix/fader'; panAddr = s.base + '/mix/pan'; }
+    else if (kind === 'b') { addr = `${s.base}/mix/${pad2(n)}/level`; if (linked(n)) panAddr = `${s.base}/mix/${pad2(n)}/pan`; }
+    else addr = `${s.base}/mix/${pad2(6 + n)}/level`;
+    // Si el canal tiene EQ 1 y EQ 2, la tira muestra cuál está activa.
+    const sl = s.kind === 'ch' && S.eqSlots[Number(s.id.slice(2))];
+    const sub = sl && sl.slots?.[1] ? sl.nombres[sl.activo - 1] || 'EQ ' + sl.activo : null;
+    const root = XR.strip({
+      name: XR.stripName(s), sub, color: XR.stripColor(s), addr, panAddr, meter: s.meter,
+      muteAddr: s.base + '/mix/on', muteMode: 'button', soloAddr: SOLO.strip(s), alerta: true,
+      onScribble: () => (s.kind === 'ch' ? openChannel(s) : openRename(s.base, XR.stripName(s))),
+    });
+    if (s.kind === 'ch') {
+      // Silenciado por un grupo de mute activo: se marca aunque su propio M esté apagado.
+      const upd = () => root.classList.toggle('mgmuted', [1, 2, 3, 4].some((g) => S.state['/config/mute/' + g] && ((S.state[s.base + '/grp/mute'] ?? 0) & (1 << (g - 1)))));
+      for (const g of [1, 2, 3, 4]) XR.watch('/config/mute/' + g, upd);
+      XR.watch(s.base + '/grp/mute', upd);
+    }
+    return root;
+  }
+
+  const busStrip = (b, master) => XR.strip({
+    name: XR.busName(b), sub: master ? 'Master' : null, color: S.state[`/bus/${b}/config/color`] ?? 0,
+    addr: `/bus/${b}/mix/fader`, meter: S.meterMap.bus[b - 1], master,
+    muteAddr: `/bus/${b}/mix/on`, muteMode: 'button', soloAddr: SOLO.bus(b), alerta: true,
+    onScribble: () => openRename(`/bus/${b}`, XR.busName(b)),
+  });
+  const fxStrip = (f, master) => XR.strip({
+    name: fxName(f), sub: master ? 'Master' : null, color: S.state[`/fxsend/${f}/config/color`] ?? 0,
+    addr: `/fxsend/${f}/mix/fader`, meter: S.meterMap.fxsend[f - 1], master,
+    muteAddr: `/fxsend/${f}/mix/on`, muteMode: 'button', soloAddr: SOLO.fxsend(f), alerta: true,
+    onScribble: () => openRename(`/fxsend/${f}`, fxName(f)),
+  });
+
+  // DCA de la consola: un fader que sube/baja varios canales a la vez (sin medidor propio).
+  const dcaName = (d) => S.state[`/dca/${d}/config/name`] || `DCA ${d}`;
+  const dcaStrip = (d) => XR.strip({
+    name: dcaName(d), sub: 'DCA', color: S.state[`/dca/${d}/config/color`] ?? 0, addr: `/dca/${d}/fader`,
+    muteAddr: `/dca/${d}/on`, muteMode: 'button', onScribble: () => openRename(`/dca/${d}`, `DCA ${d}`),
+  });
+  // Grupos de mute: 4 botones siempre a mano en la barra de páginas.
+  const muteName = (g) => S.muteNombres[g - 1] || String(g);
+  function muteBar() {
+    const bar = el('div', 'mgbar');
+    bar.append(el('span', 'mglbl', 'Mute'));
+    for (const g of [1, 2, 3, 4]) {
+      const a = `/config/mute/${g}`;
+      const b = el('button', 'mg', muteName(g));
+      const n = S.strips.filter((x) => (S.state[x.base + '/grp/mute'] ?? 0) & (1 << (g - 1))).map(XR.stripName);
+      b.title = `Grupo de mute ${g}${S.muteNombres[g - 1] ? ' · ' + S.muteNombres[g - 1] : ''}: ${n.length ? n.join(', ') : 'sin canales asignados'}`;
+      b.classList.toggle('vacio', !n.length);
+      b.onclick = () => XR.send(a, S.state[a] ? 0 : 1);
+      XR.watch(a, () => b.classList.toggle('on', !!S.state[a]));
+      bar.append(b);
+    }
+    return bar;
+  }
+
+  // ---------------------------------------------------------------- Render
+  function render() {
+    if (!S.cfg) return;
+    $('subtitle').textContent = S.mixerName || 'XR18';
+    if (!S.cfg.tecnico) { $('main').innerHTML = '<div class="pinbox"><h2>Modo técnico desactivado</h2><p>Pon un "pinTecnico" en config.json y reinicia el servidor.</p></div>'; return; }
+    if (!authed) { if (!$('main').querySelector('form.pinbox')) pinScreen(); return; }
+    ['btnTools', 'btnFbd', 'btnOut'].forEach((id) => ($(id).hidden = false));
+    fillLayerSelect();
+    XR.resetWatches();
+    const main = $('main');
+    main.innerHTML = '';
+    const masters = el('div', 'masters');
+    const kind = layer[0], n = Number(layer.slice(1));
+    const filter = (s) => kind !== 'f' || s.kind === 'ch'; // los retornos FX no se envían a los FX
+    const groups = XR.groupedStrips(filter).map((g) => ({ nombre: g.nombre, items: g.items.map(stripFor) }));
+    if (kind === 'l') {
+      groups.push({ nombre: 'Buses', items: [1, 2, 3, 4, 5, 6].map((b) => busStrip(b, false)) });
+      groups.push({ nombre: 'FX sends', items: [1, 2, 3, 4].map((f) => fxStrip(f, false)) });
+      groups.push({ nombre: 'DCA', items: [1, 2, 3, 4].map(dcaStrip) });
+      masters.append(XR.strip({
+        name: 'Main LR', sub: 'Master', color: 7, addr: '/lr/mix/fader', meter: S.meterMap.lr, master: true,
+        panAddr: '/lr/mix/pan', muteAddr: '/lr/mix/on', muteMode: 'button', soloAddr: SOLO.lr, alerta: true,
+      }));
+    } else if (kind === 'b') masters.append(busStrip(n, true));
+    else masters.append(fxStrip(n, true));
+    XR.paged(main, 't' + layer, groups, masters, { extra: muteBar() });
+    if ($('chDlg').open && current) openChannel(current, currentTab);
+  }
+
+  $('layer').onchange = (e) => { layer = e.target.value; localStorage.setItem('tec-layer', layer); render(); };
+  $('btnOut').onclick = () => { XR.setPin(''); pinScreen(); };
+  XR.on('eqslots', render);
+  XR.compactButton($('btnCompact'));
+  XR.fullscreenButton($('btnFs'));
+  XR.on('denied', () => { XR.setPin(''); pinScreen('El PIN ya no es válido.'); });
+
+  // ---------------------------------------------------------------- Controles de parámetros
+  const lin = (a, b) => (f) => a + (b - a) * f;
+  const logm = (a, b) => (f) => a * Math.pow(b / a, f);
+  const unlog = (a, b) => (v) => Math.log(v / a) / Math.log(b / a);
+  const hz = (v) => (v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 1 : 2) + ' kHz' : Math.round(v) + ' Hz');
+  const ms = (v) => (v >= 100 ? Math.round(v) : v.toFixed(v < 10 ? 1 : 0)) + ' ms';
+  const dbf = (v) => (v > 0 ? '+' : '') + v.toFixed(1) + ' dB';
+
+  function param(label, addr, toV, fmt, def = 0) {
+    const row = el('div', 'prm');
+    const hs = el('div', 'hs'), hf = el('div', 'hf'), hc = el('div', 'hc'), out = el('output');
+    hs.append(hf, hc);
+    row.append(el('span', '', label), hs, out);
+    XR.bindDrag(hs, addr, { axis: 'x', def, pad: 0 });
+    XR.watch(addr, () => {
+      const f = S.state[addr] ?? def;
+      hf.style.width = f * 100 + '%';
+      hc.style.left = f * 100 + '%';
+      out.textContent = fmt(toV(f));
+    });
+    return row;
+  }
+  function toggle(label, addr, cls = '') {
+    const b = el('button', 'tg ' + cls, label);
+    b.type = 'button';
+    b.onclick = () => XR.send(addr, S.state[addr] ? 0 : 1);
+    XR.watch(addr, () => b.classList.toggle('on', !!S.state[addr]));
+    return b;
+  }
+  function choice(label, addr, options) {
+    const row = el('label', 'sel-row');
+    const sel = el('select');
+    options.forEach((t, i) => { const o = el('option', '', t); o.value = i; sel.append(o); });
+    sel.onchange = () => XR.send(addr, Number(sel.value));
+    XR.watch(addr, () => { sel.value = S.state[addr] ?? 0; });
+    row.append(el('span', '', label), sel);
+    return row;
+  }
+  const box = (...kids) => { const d = el('div', 'prms'); d.append(...kids); return d; };
+  const rowOf = (...kids) => { const d = el('div', 'row'); d.append(...kids); return d; };
+
+  // ---------------------------------------------------------------- Gráficas
+  function canvasCtx(cv) {
+    const dpr = window.devicePixelRatio || 1;
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    const g = cv.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    return { g, w, h };
+  }
+  const FMIN = 20, FMAX = 20000;
+  const fx = (f, w) => (Math.log(f / FMIN) / Math.log(FMAX / FMIN)) * w;
+  const xf = (x, w) => FMIN * Math.pow(FMAX / FMIN, clamp(x / w));
+
+  // Respuesta de un filtro bicuadrático (fórmulas RBJ) en dB.
+  function biquadDb(type, f0, gain, Q, f) {
+    const fs = 48000, w0 = (2 * Math.PI * f0) / fs, w = (2 * Math.PI * f) / fs;
+    const A = Math.pow(10, gain / 40), cs = Math.cos(w0), al = Math.sin(w0) / (2 * Q);
+    let b0, b1, b2, a0, a1, a2;
+    if (type === 0) { b0 = (1 + cs) / 2; b1 = -(1 + cs); b2 = b0; a0 = 1 + al; a1 = -2 * cs; a2 = 1 - al; } // low cut (HP)
+    else if (type === 5) { b0 = (1 - cs) / 2; b1 = 1 - cs; b2 = b0; a0 = 1 + al; a1 = -2 * cs; a2 = 1 - al; } // high cut (LP)
+    else if (type === 1 || type === 4) {
+      const s = type === 1 ? 1 : -1, sq = 2 * Math.sqrt(A) * al;
+      b0 = A * ((A + 1) - s * (A - 1) * cs + sq); b1 = s * 2 * A * ((A - 1) - s * (A + 1) * cs); b2 = A * ((A + 1) - s * (A - 1) * cs - sq);
+      a0 = (A + 1) + s * (A - 1) * cs + sq; a1 = -s * 2 * ((A - 1) + s * (A + 1) * cs); a2 = (A + 1) + s * (A - 1) * cs - sq;
+    } else { b0 = 1 + al * A; b1 = -2 * cs; b2 = 1 - al * A; a0 = 1 + al / A; a1 = -2 * cs; a2 = 1 - al / A; } // PEQ / VEQ
+    const c1 = Math.cos(w), c2 = Math.cos(2 * w), s1 = Math.sin(w), s2 = Math.sin(2 * w);
+    const nr = b0 + b1 * c1 + b2 * c2, ni = -(b1 * s1 + b2 * s2), dr = a0 + a1 * c1 + a2 * c2, di = -(a1 * s1 + a2 * s2);
+    return 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di));
+  }
+
+  const BAND_COLORS = ['#ff6b6b', '#ffd21f', '#3fd25a', '#33b8ff', '#c77dff', '#ff9f43'];
+  const EQ = {
+    f: logm(20, 20000), uf: unlog(20, 20000),
+    g: lin(-15, 15),
+    q: logm(10, 0.3),
+  };
+  const HPF = logm(20, 400);
+  let rtaOn = localStorage.getItem('rta') !== '0';
+
+  function eqBands(b, st = S.state, nb = 4) {
+    return Array.from({ length: nb }, (_, k) => k + 1).map((n) => ({
+      n, type: st[`${b}/eq/${n}/type`] ?? 2,
+      f: EQ.f(st[`${b}/eq/${n}/f`] ?? 0.5), g: EQ.g(st[`${b}/eq/${n}/g`] ?? 0.5), q: EQ.q(st[`${b}/eq/${n}/q`] ?? 0.5),
+    }));
+  }
+  // Respuesta total (EQ + paso alto) en dB a la frecuencia f, para un estado dado.
+  function responseDb(b, st, f, nb = 4) {
+    const eqOn = !!st[b + '/eq/on'];
+    let db = eqOn ? eqBands(b, st, nb).reduce((a, k) => a + biquadDb(k.type, k.f, k.g, k.q, f), 0) : 0;
+    if (st[b + '/preamp/hpon']) db += biquadDb(0, HPF(st[b + '/preamp/hpf'] ?? 0), 0, 0.707, f);
+    return db;
+  }
+
+  // opts: { propuesta: estado con los cambios del asistente (se dibuja encima), sinPuntos,
+  //         nb: bandas de la EQ (6 en buses y LR), canal: canal del espectro, marcas: [{ f, color, texto }] }
+  function drawEq(cv, b, opts = {}) {
+    const { g, w, h } = canvasCtx(cv);
+    const C = (n) => XR.cssVar(n);
+    const yOf = (db) => h / 2 - (db / 18) * (h / 2);
+    g.strokeStyle = C('--g-grid'); g.lineWidth = 1; g.font = '10px system-ui'; g.fillStyle = C('--g-label');
+    for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) { const x = fx(f, w); g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); g.fillText(f >= 1000 ? f / 1000 + 'k' : f, x + 3, h - 5); }
+    for (const d of [-12, -6, 0, 6, 12]) { const y = yOf(d); g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); g.fillText((d > 0 ? '+' : '') + d, 4, y - 3); }
+
+    // Espectro: el suavizado del servidor si es de este canal; si no, el RTA en bruto.
+    const nb = opts.nb || 4;
+    const num = opts.canal ?? Number(b.slice(-2));
+    const an = S.analisis && S.analisis.canal === num ? S.analisis : null;
+    const ocupado = S.acoples.activo && typeof num === 'number'; // el detector de acoples usa el analizador
+    if ((rtaOn || opts.canal) && !ocupado && (an || (!opts.canal && S.rta.length))) {
+      const vals = an ? an.espectro : S.rta;
+      const top = Math.max(...vals) + 6, range = 60;
+      const ys = (db) => clamp((top - db) / range) * h;
+      g.beginPath(); g.moveTo(0, h);
+      vals.forEach((db, i) => g.lineTo((i / (vals.length - 1)) * w, ys(db)));
+      g.lineTo(w, h); g.closePath();
+      g.fillStyle = C('--g-spec'); g.fill();
+      g.beginPath(); vals.forEach((db, i) => { const x = (i / (vals.length - 1)) * w; i ? g.lineTo(x, ys(db)) : g.moveTo(x, ys(db)); });
+      g.strokeStyle = C('--g-spec-line'); g.lineWidth = 1.5; g.stroke();
+      // Resonancias detectadas por el servidor
+      const marcas = opts.marcas || (an ? an.resonancias.map((r) => ({ f: r.f, color: '#e5484d', texto: hz(r.f) })) : []);
+      let lastX = -1e9;
+      for (const r of [...marcas].sort((a, b) => a.f - b.f)) {
+        const x = fx(r.f, w), i = Math.round((Math.log(r.f / 20) / Math.log(1000)) * (vals.length - 1)), y = Math.max(28, ys(vals[i]) - 8);
+        g.fillStyle = r.color; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 6, y - 10); g.lineTo(x + 6, y - 10); g.closePath(); g.fill();
+        if (x - lastX > 62) { g.font = 'bold 11px system-ui'; g.textAlign = 'center'; g.fillText(r.texto, x, y - 14); g.textAlign = 'start'; lastX = x; }
+      }
+    }
+
+    // Lo que hace cada banda, en su color (de la propuesta, si la hay)
+    const bandSt = opts.propuesta || S.state;
+    if (bandSt[b + '/eq/on']) for (const k of eqBands(b, bandSt, nb)) {
+      const corte = k.type === 0 || k.type === 5;
+      if (!corte && Math.abs(k.g) < 0.25) continue;
+      const col = BAND_COLORS[k.n - 1];
+      g.beginPath(); g.moveTo(0, yOf(0));
+      for (let x = 0; x <= w; x += 2) g.lineTo(x, clamp(yOf(biquadDb(k.type, k.f, k.g, k.q, xf(x, w))), 0, h));
+      g.lineTo(w, yOf(0)); g.closePath();
+      g.globalAlpha = 0.16; g.fillStyle = col; g.fill();
+      g.globalAlpha = 0.75; g.strokeStyle = col; g.lineWidth = 1.2; g.stroke(); g.globalAlpha = 1;
+    }
+
+    // Curva total actual (y la propuesta del asistente, si la hay)
+    const eqOn = !!S.state[b + '/eq/on'];
+    const curve = (st, color, width, dash) => {
+      g.beginPath();
+      for (let x = 0; x <= w; x += 2) { const y = clamp(yOf(responseDb(b, st, xf(x, w), nb)), 0, h); x ? g.lineTo(x, y) : g.moveTo(x, y); }
+      g.setLineDash(dash || []); g.strokeStyle = color; g.lineWidth = width; g.stroke(); g.setLineDash([]);
+    };
+    curve(S.state, eqOn ? C('--g-curve') : C('--g-label'), 2, opts.propuesta ? [5, 4] : null);
+    if (opts.propuesta) curve(opts.propuesta, C('--acc'), 3);
+    // Puntos de banda
+    const bands = eqBands(b);
+    if (!opts.sinPuntos) for (const k of bands) {
+      const x = fx(k.f, w), y = k.type === 0 || k.type === 5 ? yOf(0) : yOf(k.g);
+      g.beginPath(); g.arc(x, y, 11, 0, Math.PI * 2); g.fillStyle = BAND_COLORS[k.n - 1]; g.globalAlpha = eqOn ? 1 : 0.4; g.fill(); g.globalAlpha = 1;
+      g.fillStyle = '#111'; g.font = 'bold 12px system-ui'; g.textAlign = 'center'; g.fillText(k.n, x, y + 4); g.textAlign = 'start';
+    }
+    cv._pts = bands.map((k) => ({ n: k.n, x: fx(k.f, w), y: k.type === 0 || k.type === 5 ? yOf(0) : yOf(k.g), cut: k.type === 0 || k.type === 5 }));
+    cv._yToDb = (y) => ((h / 2 - y) / (h / 2)) * 18;
+  }
+
+  // Arrastrar los puntos de la curva de EQ: horizontal = frecuencia, vertical = ganancia.
+  function bindEqCanvas(cv, b) {
+    let drag = null;
+    cv.addEventListener('pointerdown', (e) => {
+      const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+      let best = null, bd = 40;
+      for (const p of cv._pts || []) { const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; best = p; } }
+      if (!best) return;
+      drag = { p: best, id: e.pointerId };
+      cv.setPointerCapture(e.pointerId);
+    });
+    cv.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const r = cv.getBoundingClientRect(), x = clamp(e.clientX - r.left, 0, r.width), y = e.clientY - r.top;
+      XR.send(`${b}/eq/${drag.p.n}/f`, clamp(EQ.uf(xf(x, r.width))));
+      if (!drag.p.cut) XR.send(`${b}/eq/${drag.p.n}/g`, clamp((clamp(cv._yToDb(y), -15, 15) + 15) / 30));
+      drawEq(cv, b);
+    });
+    const end = () => (drag = null);
+    cv.addEventListener('pointerup', end);
+    cv.addEventListener('pointercancel', end);
+  }
+
+  const RATIOS = [1.1, 1.3, 1.5, 2, 2.5, 3, 4, 5, 7, 10, 20, 100];
+  function drawTransfer(cv, kind, b, meterIdx) {
+    const { g, w, h } = canvasCtx(cv);
+    const lo = kind === 'gate' ? -80 : -60;
+    const X = (d) => ((d - lo) / -lo) * w, Y = (d) => h - ((d - lo) / -lo) * h;
+    g.strokeStyle = XR.cssVar('--g-grid'); g.fillStyle = XR.cssVar('--g-label'); g.font = '10px system-ui';
+    for (let d = lo; d <= 0; d += 10) { g.beginPath(); g.moveTo(X(d), 0); g.lineTo(X(d), h); g.moveTo(0, Y(d)); g.lineTo(w, Y(d)); g.stroke(); g.fillText(d, X(d) + 2, h - 3); }
+    g.strokeStyle = XR.cssVar('--g-grid'); g.beginPath(); g.moveTo(X(lo), Y(lo)); g.lineTo(X(0), Y(0)); g.stroke();
+    const st = (k, d) => S.state[`${b}/${kind}/${k}`] ?? d;
+    const isOn = !!st('on', 0);
+    let curve;
+    if (kind === 'dyn') {
+      const thr = lin(-60, 0)(st('thr', 1)), r = RATIOS[st('ratio', 0)] || 2, mg = lin(0, 24)(st('mgain', 0));
+      curve = (i) => (i <= thr ? i : thr + (i - thr) / r) + mg;
+    } else {
+      const thr = lin(-80, 0)(st('thr', 0)), range = lin(3, 60)(st('range', 1)), mode = st('mode', 3);
+      const r = [2, 3, 4][mode];
+      curve = mode === 3 ? (i) => (i < thr ? i - range : i)
+        : mode === 4 ? (i) => (i > thr ? i - range : i)
+        : (i) => (i < thr ? Math.max(thr + (i - thr) * r, i - range) : i);
+    }
+    g.beginPath();
+    for (let x = 0; x <= w; x += 2) { const i = lo + (x / w) * -lo; const y = Y(isOn ? curve(i) : i); x ? g.lineTo(x, y) : g.moveTo(x, y); }
+    g.strokeStyle = isOn ? (kind === 'dyn' ? XR.cssVar('--acc') : '#1fae63') : XR.cssVar('--g-label'); g.lineWidth = 2; g.stroke(); g.lineWidth = 1;
+    const lvl = XR.meterDb(meterIdx);
+    if (lvl > lo) { const o = isOn ? curve(lvl) : lvl; g.beginPath(); g.arc(X(lvl), Y(clamp(o, lo, 0)), 6, 0, Math.PI * 2); g.fillStyle = XR.cssVar('--g-curve'); g.fill(); }
+  }
+
+  // ---------------------------------------------------------------- Panel de canal
+  let current = null, currentTab = 'eq', redraw = null, rtaTimer = null, asisPaint = null;
+  const asisSel = {};
+  XR.on('asistente', () => asisPaint?.());
+  XR.on('deshacer', () => asisPaint?.());
+
+  function colorPicker(base) {
+    const sw = el('div', 'swatches');
+    for (let i = 0; i < 16; i++) {
+      const c = XR.colorOf(i);
+      const b = el('button', c.inv ? 'inv' : '');
+      b.type = 'button';
+      b.style.setProperty('--c', c.c);
+      b.title = (i === 0 ? 'Sin color' : i === 8 ? 'Sin color (invertido)' : i >= 8 ? 'Invertido' : 'Color') + ` ${i}`;
+      b.onclick = () => XR.send(base + '/config/color', i);
+      sw.append(b);
+    }
+    XR.watch(base + '/config/color', () => [...sw.children].forEach((b, i) => b.classList.toggle('sel', i === (S.state[base + '/config/color'] ?? 0))));
+    return sw;
+  }
+  function nameInput(base, fallback) {
+    const inp = el('input');
+    inp.type = 'text'; inp.maxLength = 12; inp.value = S.state[base + '/config/name'] || ''; inp.placeholder = fallback;
+    inp.title = 'Nombre (máx. 12 caracteres). Se guarda en la consola.';
+    inp.onchange = () => XR.send(base + '/config/name', inp.value.trim());
+    inp.onkeydown = (e) => { if (e.key === 'Enter') inp.blur(); };
+    return inp;
+  }
+
+  // Canales que se pueden editar (en orden de la consola) y salto al anterior / siguiente.
+  const editables = () => S.strips.filter((x) => x.kind === 'ch');
+  function stepChannel(d) {
+    const list = editables();
+    const i = list.findIndex((x) => x.id === current?.id);
+    if (i >= 0) openChannel(list[(i + d + list.length) % list.length], currentTab);
+  }
+  document.addEventListener('keydown', (e) => {
+    if (!$('chDlg').open || e.target.closest('input, select, textarea')) return;
+    if (e.key === 'ArrowLeft') { e.preventDefault(); stepChannel(-1); }
+    if (e.key === 'ArrowRight') { e.preventDefault(); stepChannel(1); }
+  });
+
+  // Barra inferior con todos los canales: cambiar de canal sin cerrar el editor (se queda en la misma pestaña).
+  let barPaint = null;
+  function channelBar(s) {
+    const bar = el('nav', 'chbar');
+    const items = [];
+    for (const x of editables()) {
+      const c = XR.colorOf(XR.stripColor(x));
+      const bt = el('button', x.id === s.id ? 'sel' : '');
+      bt.type = 'button';
+      bt.style.setProperty('--c', c.off ? 'var(--muted)' : c.c);
+      const lvl = el('i');
+      bt.append(el('span', 'cn', 'CH ' + Number(x.id.slice(2))), el('span', 'nm', XR.stripName(x)), lvl);
+      bt.title = XR.stripName(x);
+      bt.onclick = () => openChannel(x, currentTab);
+      bar.append(bt);
+      items.push({ x, bt, lvl });
+    }
+    barPaint = () => {
+      for (const { x, bt, lvl } of items) {
+        lvl.style.width = clamp((XR.meterDb(x.meter) + 60) / 60) * 100 + '%';
+        bt.classList.toggle('muted', S.state[x.base + '/mix/on'] === 0);
+      }
+    };
+    requestAnimationFrame(() => bar.querySelector('.sel')?.scrollIntoView({ block: 'nearest', inline: 'center' }));
+    return bar;
+  }
+
+  function openChannel(s, tab = currentTab) {
+    current = s; currentTab = tab;
+    const dlg = $('chDlg');
+    const b = s.base, num = s.id.slice(2);
+    dlg.innerHTML = '';
+    const head = el('div', 'chhead');
+    const close = el('button', 'step x', '✕');
+    close.type = 'button'; close.title = 'Cerrar (Esc)';
+    close.onclick = () => dlg.close();
+    const prev = el('button', 'step', '‹'), next = el('button', 'step', '›');
+    prev.type = next.type = 'button';
+    prev.title = 'Canal anterior (←)'; next.title = 'Canal siguiente (→)';
+    prev.onclick = () => stepChannel(-1); next.onclick = () => stepChannel(1);
+    head.append(prev, el('strong', '', 'Canal ' + Number(num)), next, nameInput(b, s.label), colorPicker(b), el('span', 'sp'), close);
+    const tabs = el('div', 'tabs');
+    const body = el('div', 'tabbody');
+    const T = { in: 'Entrada', gate: 'Gate', eq: 'EQ', dyn: 'Compresor', asis: 'Asistente ✦', grp: 'Asignar' };
+    const PW = { gate: '/gate/on', eq: '/eq/on', dyn: '/dyn/on' }; // punto verde = bloque encendido
+    const dots = [];
+    for (const [k, t] of Object.entries(T)) {
+      const bt = el('button', k === tab ? 'sel' : '', t);
+      if (PW[k]) { const d = el('b', 'pw'); bt.append(d); dots.push([d, b + PW[k]]); }
+      bt.onclick = () => openChannel(s, k);
+      tabs.append(bt);
+    }
+    // Fader del canal en la capa actual (Main LR o la mezcla elegida): a la izquierda en tablet/PC, arriba en el móvil.
+    const capa = layer[0] === 'l' ? 'Main LR' : layer[0] === 'b' ? '→ ' + XR.busName(Number(layer.slice(1))) : '→ ' + fxName(Number(layer.slice(1)));
+    const fo = (() => {
+      const kind = layer[0], n = Number(layer.slice(1));
+      if (kind === 'l') return { addr: b + '/mix/fader', panAddr: b + '/mix/pan' };
+      if (kind === 'b') return { addr: `${b}/mix/${pad2(n)}/level`, panAddr: linked(n) ? `${b}/mix/${pad2(n)}/pan` : null };
+      return { addr: `${b}/mix/${pad2(6 + n)}/level` };
+    })();
+    const fopts = {
+      name: XR.stripName(s), sub: capa, color: XR.stripColor(s), ...fo, meter: s.meter,
+      muteAddr: b + '/mix/on', muteMode: 'button', soloAddr: SOLO.strip(s),
+    };
+    const side = el('aside', 'chside');
+    side.append(XR.strip(fopts));
+    const main = el('div', 'chmain');
+    const rowF = el('div', 'chfader');
+    rowF.append(XR.row({ ...fopts, panAddr: null }));
+    main.append(rowF, tabs, body);
+    const wrap = el('div', 'chwrap');
+    wrap.append(side, main);
+    dlg.append(head, wrap, channelBar(s));
+    const paintBar = barPaint;
+    barPaint = () => { paintBar(); for (const [d, a] of dots) d.classList.toggle('on', !!S.state[a]); };
+    redraw = null;
+    clearInterval(rtaTimer);
+
+    if (tab === 'grp') {
+      // Máscaras de bits de la consola: bit 0 = DCA/grupo 1 ... bit 3 = DCA/grupo 4.
+      const bits = (addr, label, names) => {
+        const r = el('div', 'asg');
+        r.append(el('span', 'asgl', label));
+        for (let i = 0; i < 4; i++) {
+          const bt = el('button', 'tg', names(i + 1));
+          bt.type = 'button';
+          bt.onclick = () => XR.send(addr, (S.state[addr] ?? 0) ^ (1 << i));
+          XR.watch(addr, () => bt.classList.toggle('on', !!((S.state[addr] ?? 0) & (1 << i))));
+          r.append(bt);
+        }
+        return r;
+      };
+      body.append(
+        bits(b + '/grp/dca', 'DCA', dcaName),
+        bits(b + '/grp/mute', 'Grupos de mute', (g) => (S.muteNombres[g - 1] ? `${g} · ${S.muteNombres[g - 1]}` : `Mute ${g}`)),
+        rowOf(toggle('Enviar a Main LR', b + '/mix/lr')),
+        el('p', 'note', 'Un canal puede estar en varios DCA y grupos de mute a la vez. Los botones de mute están arriba, junto a las páginas; los nombres de los grupos de mute se cambian en Herramientas → Grupos.'),
+      );
+    } else if (tab === 'in') {
+      // Medidor grande para ajustar la ganancia mirando el nivel.
+      const mt = el('div', 'inmeter');
+      const bar = el('div', 'imbar'), fill = el('i'), pk = el('b'), val = el('output');
+      bar.append(fill, pk);
+      for (const d of [-48, -36, -24, -18, -12, -6]) { const t = el('span', 'tick', String(d)); t.style.left = ((d + 60) / 60) * 100 + '%'; bar.append(t); }
+      const zone = el('u'); zone.style.left = (42 / 60) * 100 + '%'; zone.style.width = (12 / 60) * 100 + '%'; bar.append(zone);
+      mt.append(el('span', 'imlbl', 'Nivel'), bar, val);
+      let peak = -90, peakT = 0;
+      redraw = () => {
+        const v = Math.max(...s.meter.map((i) => S.meters[i] ?? -90));
+        const now = Date.now();
+        if (v >= peak || now - peakT > 1500) { peak = v; peakT = now; }
+        const pos = (d) => clamp((d + 60) / 60) * 100 + '%';
+        fill.style.width = pos(v);
+        fill.className = v > -3 ? 'hot' : v > -12 ? 'warm' : '';
+        pk.style.left = pos(peak);
+        val.textContent = peak <= -89 ? '—' : (peak > -0.5 ? 'CLIP ' : '') + peak.toFixed(1) + ' dB';
+        val.classList.toggle('clip', peak > -0.5);
+      };
+      body.append(mt, el('p', 'note', 'Que cante o hable a su volumen real. Busca picos en la zona marcada (−18 a −6 dB): con margen y sin llegar a rojo.'));
+      body.append(
+        rowOf(toggle('48V', `/headamp/${num}/phantom`, 'warn'), toggle('Ø Polaridad', b + '/preamp/invert'), toggle('HPF', b + '/preamp/hpon')),
+        box(param('Ganancia', `/headamp/${num}/gain`, lin(-12, 60), dbf), param('HPF', b + '/preamp/hpf', HPF, hz)),
+        el('p', 'note', 'Ganancia y 48V corresponden a la entrada física ' + Number(num) + '. Cuidado con el 48V en micrófonos de cinta.'),
+      );
+    } else if (tab === 'gate') {
+      const cv = el('canvas', 'graph');
+      body.append(el('div', 'two'));
+      body.firstChild.append(cv, box(
+        rowOf(toggle('Gate ON', b + '/gate/on')),
+        choice('Modo', b + '/gate/mode', ['Expansor 2:1', 'Expansor 3:1', 'Expansor 4:1', 'Gate', 'Ducker']),
+        param('Umbral', b + '/gate/thr', lin(-80, 0), dbf), param('Rango', b + '/gate/range', lin(3, 60), (v) => v.toFixed(1) + ' dB'),
+        param('Ataque', b + '/gate/attack', lin(0, 120), ms), param('Hold', b + '/gate/hold', logm(0.02, 2000), ms),
+        param('Release', b + '/gate/release', logm(5, 4000), ms),
+      ));
+      redraw = () => drawTransfer(cv, 'gate', b, s.meter);
+    } else if (tab === 'dyn') {
+      const cv = el('canvas', 'graph');
+      body.append(el('div', 'two'));
+      body.firstChild.append(cv, box(
+        rowOf(toggle('Comp ON', b + '/dyn/on'), toggle('Auto', b + '/dyn/auto')),
+        param('Umbral', b + '/dyn/thr', lin(-60, 0), dbf),
+        choice('Ratio', b + '/dyn/ratio', RATIOS.map((r) => r + ':1')),
+        param('Knee', b + '/dyn/knee', lin(0, 5), (v) => v.toFixed(1)), param('Ganancia', b + '/dyn/mgain', lin(0, 24), dbf),
+        param('Ataque', b + '/dyn/attack', lin(0, 120), ms), param('Release', b + '/dyn/release', logm(5, 4000), ms),
+        param('Mezcla', b + '/dyn/mix', lin(0, 100), (v) => Math.round(v) + ' %'),
+      ));
+      redraw = () => drawTransfer(cv, 'dyn', b, s.meter);
+    } else if (tab === 'eq') {
+      const ch = Number(num);
+      const cv = el('canvas', 'graph eq');
+      const rtaBtn = el('button', 'tg' + (rtaOn ? ' on' : ''), 'Analizador');
+      rtaBtn.type = 'button';
+      rtaBtn.onclick = () => { rtaOn = !rtaOn; localStorage.setItem('rta', rtaOn ? '1' : '0'); rtaBtn.classList.toggle('on', rtaOn); askRta(); };
+      const bands = el('div', 'bands');
+      for (const n of [1, 2, 3, 4]) {
+        const bd = el('div', 'band');
+        bd.style.setProperty('--bc', BAND_COLORS[n - 1]);
+        bd.append(el('h3', '', 'Banda ' + n),
+          choice('Tipo', `${b}/eq/${n}/type`, ['Low cut', 'Low shelf', 'Paramétrico', 'Vintage', 'High shelf', 'High cut']),
+          param('Frec.', `${b}/eq/${n}/f`, EQ.f, hz, 0.5), param('Ganancia', `${b}/eq/${n}/g`, EQ.g, dbf, 0.5),
+          param('Q', `${b}/eq/${n}/q`, EQ.q, (v) => v.toFixed(2), 0.5));
+        bands.append(bd);
+      }
+      // Resonancias detectadas por el servidor: un toque para cortarlas (se puede deshacer).
+      const resBox = el('div', 'reschips');
+      let lastRes = '';
+      const paintRes = () => {
+        const an = S.analisis && S.analisis.canal === ch ? S.analisis : null;
+        const list = an && rtaOn ? an.resonancias : [];
+        const key = JSON.stringify(list) + S.deshacer[ch] + rtaOn + S.acoples.activo;
+        if (key === lastRes) return;
+        lastRes = key;
+        resBox.innerHTML = '';
+        resBox.append(el('span', 'reslabel', 'Resonancias'));
+        if (S.acoples.activo) resBox.append(el('span', 'note', 'El detector de acoples está usando el analizador. Detenlo para ver el espectro de los canales.'));
+        else if (!rtaOn) resBox.append(el('span', 'note', 'Activa el analizador para detectarlas.'));
+        else if (!list.length) resBox.append(el('span', 'note', an ? 'Ninguna marcada ahora mismo.' : 'Esperando datos del analizador…'));
+        for (const r of list) {
+          const bt = el('button', 'reschip');
+          bt.type = 'button';
+          bt.innerHTML = `<b>${hz(r.f)}</b> +${r.exceso} dB <span>Cortar ${r.ganancia} dB</span>`;
+          bt.onclick = () => XR.post('api/cortar', { canal: ch, f: r.f, ganancia: r.ganancia, q: r.q });
+          resBox.append(bt);
+        }
+        if (S.deshacer[ch]) {
+          const u = el('button', 'tg', 'Deshacer');
+          u.type = 'button';
+          u.onclick = () => XR.post('api/deshacer', { canal: ch });
+          resBox.append(u);
+        }
+      };
+      // EQ 1 / EQ 2: dos ajustes por canal (p. ej. dos personas con el mismo micrófono).
+      const slots = el('div', 'slots');
+      const seg = el('div', 'seg');
+      const slotName = el('input');
+      slotName.type = 'text'; slotName.maxLength = 16; slotName.placeholder = 'Nombre (p. ej. Pastor)';
+      slotName.title = 'Nombre de este ajuste de EQ';
+      slotName.onkeydown = (e) => { if (e.key === 'Enter') slotName.blur(); };
+      const slotOf = () => S.eqSlots[ch] || { activo: 1, nombres: ['', ''], slots: [null, null] };
+      slotName.onchange = () => XR.post('api/eqslot', { canal: ch, slot: slotOf().activo, nombre: slotName.value });
+      let lastSlots = '';
+      const paintSlots = () => {
+        const e = slotOf(), key = JSON.stringify([e.activo, e.nombres]);
+        if (key === lastSlots) return;
+        lastSlots = key;
+        seg.innerHTML = '';
+        for (const n of [1, 2]) {
+          const bt = el('button', e.activo === n ? 'sel' : '', 'EQ ' + n);
+          bt.type = 'button';
+          if (e.nombres[n - 1]) bt.append(el('small', '', e.nombres[n - 1]));
+          bt.onclick = () => e.activo !== n && XR.post('api/eqslot', { canal: ch, slot: n });
+          seg.append(bt);
+        }
+        if (document.activeElement !== slotName) slotName.value = e.nombres[e.activo - 1] || '';
+      };
+      slots.append(seg, slotName, el('span', 'note', 'Cada EQ guarda sus bandas y el paso alto. Al cambiar, el ajuste actual queda guardado.'));
+      body.append(slots, rowOf(toggle('EQ ON', b + '/eq/on'), rtaBtn, el('span', 'note', 'Arrastra los puntos de colores sobre la curva.')), cv, resBox, bands);
+      bindEqCanvas(cv, b);
+      redraw = () => { drawEq(cv, b); paintRes(); paintSlots(); };
+      var askRta = () => { if (rtaOn && dlg.open) XR.post('api/rta', { canal: ch }); };
+      askRta();
+      rtaTimer = setInterval(askRta, 4000);
+    } else {
+      // ---- Asistente de punto de partida
+      const ch = Number(num);
+      const perfil = el('select');
+      [['voz', 'Voz cantada'], ['coros', 'Coros'], ['habla', 'Voz hablada']].forEach(([v, t]) => perfil.append(new Option(t, v)));
+      perfil.value = localStorage.getItem('asis-perfil') || 'voz';
+      perfil.onchange = () => localStorage.setItem('asis-perfil', perfil.value);
+      const dur = el('select');
+      [6, 8, 12].forEach((v) => dur.append(new Option(v + ' s', v)));
+      dur.value = '8';
+      const go = el('button', 'primary', 'Escuchar');
+      go.type = 'button';
+      const bar = el('div', 'asbar'), barIn = el('i');
+      bar.append(barIn);
+      const status = el('p', 'note');
+      const cv = el('canvas', 'graph eq');
+      const list = el('div', 'prop');
+      const apply = el('button', 'primary', 'Aplicar seleccionados');
+      const undo = el('button', '', 'Deshacer');
+      apply.type = undo.type = 'button';
+      const sel = (asisSel[ch] ||= new Set());
+
+      const keyOf = (c) => { const m = c.addr.match(/\/eq\/(\d)\//); return m ? 'eq' + m[1] : /\/preamp\/hp/.test(c.addr) ? 'hpf' : c.oculto && /\/dyn\//.test(c.addr) ? 'dyn-extra' : c.addr; };
+      const selected = (r) => r.cambios.filter((c) => sel.has(keyOf(c)) || (keyOf(c) === 'dyn-extra' && r.cambios.some((d) => /\/dyn\//.test(d.addr) && sel.has(keyOf(d)))));
+      const propuesta = () => {
+        const r = S.asistente[ch];
+        if (!r || r.estado !== 'listo') return null;
+        const st = { ...S.state };
+        for (const c of selected(r)) st[c.addr] = c.value;
+        return st;
+      };
+      let shown = null;
+      asisPaint = () => {
+        const r = S.asistente[ch];
+        const busy = r?.estado === 'escuchando';
+        go.disabled = busy;
+        barIn.style.width = (busy ? r.progreso * 100 : r?.estado === 'listo' ? 100 : 0) + '%';
+        status.textContent = busy ? 'Escuchando… que canten o hablen con normalidad por este canal.'
+          : r?.estado === 'error' ? r.error
+          : r?.estado === 'listo' ? `Propuesta para ${r.perfil}. Revisa, desmarca lo que no quieras y aplica.` : 'Pulsa Escuchar mientras suena el canal. El servidor analiza el espectro y la dinámica y propone un punto de partida.';
+        status.classList.toggle('err', r?.estado === 'error');
+        undo.hidden = !S.deshacer[ch];
+        if (r?.estado !== 'listo') { list.innerHTML = ''; apply.hidden = true; shown = null; return; }
+        apply.hidden = false;
+        if (shown === r) return;
+        shown = r;
+        if (!sel.size) r.cambios.forEach((c) => sel.add(keyOf(c)));
+        list.innerHTML = '';
+        if (r.notas?.length) { const ul = el('ul', 'notas'); r.notas.forEach((n) => ul.append(el('li', '', n))); list.append(ul); }
+        const groups = new Map();
+        for (const c of r.cambios) {
+          const k = keyOf(c);
+          if (k === 'dyn-extra') continue;
+          if (!groups.has(c.grupo)) groups.set(c.grupo, new Map());
+          const g = groups.get(c.grupo);
+          if (!c.oculto || !g.has(k)) g.set(k, c.oculto && g.has(k) ? g.get(k) : c.label);
+        }
+        for (const [grupo, items] of groups) {
+          list.append(el('h4', '', grupo));
+          for (const [k, label] of items) {
+            const lab = el('label', 'chk');
+            const cb = el('input');
+            cb.type = 'checkbox'; cb.checked = sel.has(k);
+            cb.onchange = () => { cb.checked ? sel.add(k) : sel.delete(k); };
+            const m = /^eq(\d)$/.exec(k);
+            const dot = el('i', 'bdot');
+            dot.style.background = m ? BAND_COLORS[m[1] - 1] : k === 'hpf' ? 'var(--muted)' : 'transparent';
+            lab.append(cb, dot, el('span', '', label));
+            list.append(lab);
+          }
+        }
+      };
+      go.onclick = () => { delete S.asistente[ch]; sel.clear(); XR.post('api/asistente', { canal: ch, perfil: perfil.value, segundos: Number(dur.value) }); asisPaint(); };
+      apply.onclick = () => { const r = S.asistente[ch]; if (r) XR.post('api/aplicar', { canal: ch, cambios: selected(r).map(({ addr, value }) => ({ addr, value })) }); };
+      undo.onclick = () => XR.post('api/deshacer', { canal: ch });
+      const labeled = (t, c) => { const l = el('label', 'sel-row'); l.append(el('span', '', t), c); return l; };
+      body.append(
+        el('div', 'two'),
+      );
+      const left = el('div', 'prms'), right = el('div', 'prms');
+      left.append(labeled('Perfil', perfil), labeled('Duración', dur), rowOf(go), bar, status, list, rowOf(apply, undo));
+      right.append(cv, el('p', 'note', 'Cada color es una banda de la propuesta (el mismo color que en la lista). Línea discontinua: EQ actual; línea naranja: cómo quedaría en total. Detrás, el espectro del canal.'));
+      body.firstChild.append(left, right);
+      redraw = () => drawEq(cv, b, { propuesta: propuesta(), sinPuntos: true, canal: ch });
+      var askRta = () => { if (dlg.open) XR.post('api/rta', { canal: ch }); };
+      askRta();
+      rtaTimer = setInterval(askRta, 4000);
+      asisPaint();
+    }
+    if (!dlg.open) dlg.showModal();
+    requestAnimationFrame(() => redraw?.());
+  }
+
+  $('chDlg').addEventListener('close', () => { current = null; redraw = null; asisPaint = null; barPaint = null; clearInterval(rtaTimer); S.rta = []; });
+  setInterval(() => { if (!$('chDlg').open) return; redraw?.(); barPaint?.(); }, 100);
+
+  // ---------------------------------------------------------------- Detector de acoples
+  // Como un "feedback destroyer": escucha un micrófono, detecta tonos de acople con precisión
+  // y pone muescas estrechas (Q 10) en la EQ de destino: Main LR, una mezcla o el propio canal.
+  const hzf = (v) => (v >= 1000 ? (v / 1000).toFixed(2) + ' kHz' : Math.round(v) + ' Hz');
+  let fbdVista = null; // salida que se ve en la gráfica (null: la que se está escuchando)
+  const khz = (f) => (f >= 1000 ? (f / 1000).toFixed(f >= 10000 ? 1 : 2) + 'k' : String(Math.round(f)));
+
+  // Panel compacto, al estilo de un procesador de sala: una fila por salida con sus 6 bandas de EQ.
+  function openFbd() {
+    const dlg = $('fbdDlg');
+    dlg.innerHTML = '';
+    const post = (o) => XR.post('api/acoples', o);
+    const head = el('div', 'chhead');
+    const close = el('button', '', 'Cerrar');
+    close.type = 'button';
+    close.onclick = () => dlg.close();
+    const power = el('button', 'pwr', 'Apagado');
+    power.type = 'button';
+    power.onclick = () => post({ accion: S.acoples.activo ? 'parar' : 'iniciar' });
+    head.append(el('strong', '', 'Acoples'), power, el('span', 'sp'), close);
+
+    const seg = (key, opts) => {
+      const d = el('div', 'seg sm');
+      d._set = (v) => [...d.children].forEach((b) => b.classList.toggle('sel', b.dataset.v === String(v)));
+      for (const [v, t] of opts) {
+        const bt = el('button', '', t);
+        bt.type = 'button'; bt.dataset.v = String(v);
+        bt.onclick = () => post({ accion: 'config', [key]: key === 'max' ? Number(v) : v });
+        d.append(bt);
+      }
+      return d;
+    };
+    const sModo = seg('modo', [['manual', 'Proponer'], ['auto', 'Auto']]);
+    const sEsc = seg('escena', [['prueba', 'Prueba'], ['vivo', 'En vivo']]);
+    const sMax = seg('max', [[-9, '−9'], [-12, '−12'], [-15, '−15']]);
+    const ctl = el('div', 'fbctl');
+    const lab = (t, c) => { const d = el('label', 'fbc'); d.append(el('span', '', t), c); return d; };
+    ctl.append(lab('Modo', sModo), lab('Situación', sEsc), lab('Prof. máx. dB', sMax));
+
+    const status = el('p', 'note fbstat');
+    const rows = el('div', 'fbrows');
+    const cv = el('canvas', 'graph fbg');
+    const vistaLbl = el('p', 'note');
+    const clear = el('button', 'sm', 'Borrar todas las muescas');
+    clear.type = 'button';
+    clear.onclick = () => { if (confirm('¿Quitar todas las muescas que puso el detector en todas las salidas?')) post({ accion: 'limpiar' }); };
+    const help = el('details', 'fbhelp');
+    help.append(el('summary', '', 'Cómo se usa'), el('p', 'note',
+      'Prueba de sonido: sin música, enciende el detector y sube poco a poco el fader de una salida hasta que acople; el detector se queda escuchando la salida cuyo fader mueves, localiza el acople y corta con una muesca estrecha (Q 10). En "Proponer" confirmas cada corte; en "Auto" corta solo y profundiza si sigue. Cada salida usa las bandas libres de su propia EQ (casillas vacías); nunca toca las tuyas (grises). Toca una muesca naranja para quitarla. Las salidas de in-ears no acoplan por el aire: desactívalas para que el resto se revise más a menudo. No abras el RTA en la MIX-APP mientras esté encendido.'));
+    const body = el('div', 'tabbody fbbody');
+    body.append(ctl, status, rows, vistaLbl, cv, rowOf(clear, help));
+    dlg.append(head, body);
+
+    let lastKey = '';
+    const paint = () => {
+      const A = S.acoples;
+      if (!A.salidas) return;
+      const on = !!A.activo;
+      power.textContent = on ? 'Encendido' : 'Apagado';
+      power.classList.toggle('on', on);
+      sModo._set(A.modo); sEsc._set(A.escena); sMax._set(A.max);
+      const act = A.salidas.find((o) => o.id === A.actual);
+      const nOn = A.salidas.filter((o) => o.on).length;
+      status.textContent = !on ? 'Apagado: pulsa el botón para empezar a vigilar.'
+        : !nOn ? 'Activa al menos una salida.'
+        : act ? `Escuchando ${act.nombre}${A.foco ? ' (moviste su fader)' : ''} · ${nOn} ${nOn === 1 ? 'salida' : 'salidas'} en vigilancia` : 'Empezando…';
+      const vista = A.salidas.find((o) => o.id === (fbdVista || A.actual)) || A.salidas[0];
+      const lista = A.lista || [];
+      drawEq(cv, vista.base, {
+        nb: 6, canal: 'o:' + vista.id, sinPuntos: true,
+        marcas: lista.filter((e) => e.salida === vista.id && (e.estado === 'pendiente' || e.estado === 'persiste'))
+          .map((e) => ({ f: e.f, color: '#ff4d4f', texto: hzf(e.f) })),
+      });
+      const key = JSON.stringify([A.salidas, lista.filter((e) => e.estado === 'pendiente' || e.estado === 'persiste'), A.actual, on, fbdVista]);
+      if (key === lastKey) return;
+      lastKey = key;
+      vistaLbl.textContent = `Gráfica: ${vista.nombre}${vista.sub ? ' · ' + vista.sub : ''} (EQ de la salida${on && vista.id === A.actual ? ' y espectro en vivo' : ''}). Toca el nombre de una salida para verla.`;
+
+      rows.innerHTML = '';
+      for (const o of A.salidas) {
+        const r = el('div', 'fbr' + (o.on ? '' : ' off') + (o.id === vista.id ? ' vis' : ''));
+        const cb = el('input');
+        cb.type = 'checkbox'; cb.checked = o.on; cb.title = 'Vigilar esta salida';
+        cb.onchange = () => post({ accion: 'config', salida: o.id, on: cb.checked });
+        const name = el('button', 'fbn');
+        name.type = 'button';
+        name.append(el('b', '', o.nombre), el('small', '', o.sub || ''));
+        if (on && o.id === A.actual) name.append(el('i', 'live'));
+        name.onclick = () => { fbdVista = fbdVista === o.id ? null : o.id; lastKey = ''; };
+        const slots = el('div', 'slots6');
+        for (const bd of o.bandas) {
+          const sl = el('button', 'sl ' + bd.tipo);
+          sl.type = 'button';
+          if (bd.tipo === 'muesca') {
+            sl.append(el('b', '', khz(bd.f)), el('span', '', bd.g.toFixed(0)));
+            sl.title = `Muesca del detector: ${hzf(bd.f)}, ${bd.g} dB, Q 10. Toca para quitarla.`;
+            sl.onclick = () => post({ accion: 'quitar', salida: o.id, banda: bd.n });
+          } else {
+            sl.append(el('span', '', bd.tipo === 'usada' ? 'EQ' : ''));
+            sl.title = bd.tipo === 'usada' ? `Banda ${bd.n}: la estás usando tú (no se toca)` : `Banda ${bd.n}: libre`;
+            sl.disabled = true;
+          }
+          slots.append(sl);
+        }
+        r.append(cb, name, slots);
+        // Acoples pendientes de esta salida (modo Proponer)
+        for (const e of lista.filter((x) => x.salida === o.id && (x.estado === 'pendiente' || x.estado === 'persiste'))) {
+          const p = el('div', 'fbp');
+          const c = el('button', 'primary sm', e.estado === 'persiste' ? 'Más hondo' : 'Cortar');
+          const i = el('button', 'sm', 'Ignorar');
+          c.type = i.type = 'button';
+          c.onclick = () => post({ accion: 'cortar', id: e.id });
+          i.onclick = () => post({ accion: 'ignorar', id: e.id });
+          p.append(el('span', '', `⚠ ${hzf(e.f)}${e.estado === 'persiste' ? ' sigue' : ''}`), c, i);
+          r.append(p);
+        }
+        rows.append(r);
+      }
+    };
+    fbdPaint = paint;
+    if (!dlg.open) dlg.showModal();
+    requestAnimationFrame(paint);
+  }
+  let fbdPaint = null;
+  $('btnFbd').onclick = openFbd;
+  const fbdButton = () => $('btnFbd').classList.toggle('on', !!S.acoples.activo);
+  XR.on('acoples', fbdButton);
+  XR.on('structure', fbdButton);
+  $('fbdDlg').addEventListener('close', () => (fbdPaint = null));
+  setInterval(() => { if (fbdPaint && $('fbdDlg').open) fbdPaint(); }, 150);
+
+  // ---------------------------------------------------------------- Renombrar buses / retornos / FX
+  function openRename(base, fallback) {
+    const dlg = $('nameDlg');
+    dlg.innerHTML = '';
+    const f = el('form');
+    f.method = 'dialog';
+    const inp = nameInput(base, fallback);
+    const ok = el('button', 'primary', 'Listo');
+    f.append(el('h2', '', 'Nombre y color'), inp, colorPicker(base), rowOf(ok));
+    f.lastChild.classList.add('end');
+    dlg.append(f);
+    dlg.showModal();
+  }
+
+  // ---------------------------------------------------------------- Escenas
+  // Guardar la escena actual en el ordenador del servidor, descargarla como archivo, subir una y cargarla por partes.
+  const escFetch = (url) => fetch(url, { headers: { 'X-Pin': XR.getPin() } }).then((r) => { if (r.status === 403) XR.emit('denied'); return r; });
+  const fechaCorta = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' }); };
+  function descargar(escena) {
+    const blob = new Blob([JSON.stringify(escena, null, 1)], { type: 'application/json' });
+    const a = el('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = (escena.nombre || 'escena').replace(/[\\/:*?"<>|]+/g, '-').trim() + '.xr18.json';
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+
+  $('btnEsc').onclick = async () => {
+    const dlg = $('escDlg');
+    let escenas = [], partes = {}, abierta = null, msg = { t: '', k: '' };
+    const say = (t, k = '') => { msg = { t, k }; const p = dlg.querySelector('.escmsg'); if (p) { p.textContent = t; p.className = 'escmsg ' + k; } };
+    const respuesta = async (r) => {
+      if (!r) { say('Sin conexión con el servidor.', 'err'); return null; }
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { say(j.error || 'No se pudo completar.', 'err'); return null; }
+      if (j.escenas) escenas = j.escenas;
+      return j;
+    };
+
+    const draw = () => {
+      dlg.innerHTML = '';
+      const f = el('div', 'dbody');
+      f.append(el('h2', '', 'Escenas'));
+
+      // Guardar la actual
+      const nuevo = el('div', 'escnew');
+      const inp = el('input');
+      inp.type = 'text'; inp.maxLength = 60;
+      inp.placeholder = 'Nombre (p. ej. Domingo 11:00)';
+      const save = el('button', 'primary', 'Guardar escena actual');
+      save.type = 'button';
+      save.onclick = async () => {
+        save.disabled = true;
+        const j = await respuesta(await XR.post('api/escenas', { accion: 'guardar', nombre: inp.value.trim() || `Escena ${fechaCorta(new Date().toISOString())}` }));
+        if (j) { msg = { t: 'Escena guardada.', k: 'ok' }; draw(); } else save.disabled = false;
+      };
+      inp.onkeydown = (e) => { if (e.key === 'Enter') save.click(); };
+      nuevo.append(inp, save);
+
+      // Descargar la actual / subir archivo
+      const file = el('input');
+      file.type = 'file'; file.accept = '.json,application/json'; file.hidden = true;
+      file.onchange = async () => {
+        const fl = file.files[0];
+        if (!fl) return;
+        let escena;
+        try { escena = JSON.parse(await fl.text()); } catch { say('Ese archivo no es una escena válida.', 'err'); return; }
+        const j = await respuesta(await XR.post('api/escenas', { accion: 'subir', escena }));
+        if (j) { msg = { t: `"${escena.nombre || fl.name}" añadida a la lista. Pulsa Cargar… para aplicarla.`, k: 'ok' }; draw(); }
+      };
+      const down = el('button', '', '⬇ Descargar la actual');
+      down.type = 'button';
+      down.onclick = async () => {
+        const nombre = inp.value.trim();
+        const r = await escFetch('api/escenas/actual' + (nombre ? '?nombre=' + encodeURIComponent(nombre) : '')).catch(() => null);
+        const j = await respuesta(r);
+        if (j) { descargar(j); say('Descargada.', 'ok'); }
+      };
+      const up = el('button', '', '⬆ Subir archivo…');
+      up.type = 'button';
+      up.onclick = () => file.click();
+      const row = el('div', 'row');
+      row.append(down, up, file);
+
+      // Lista
+      const list = el('div', 'esclist');
+      if (!escenas.length) list.append(el('p', 'note', 'Todavía no hay escenas guardadas.'));
+      for (const e of escenas) {
+        const copia = e.nombre.startsWith('Antes de cargar');
+        const it = el('div', 'esc' + (copia ? ' copia' : ''));
+        const info = el('div');
+        info.append(el('b', '', e.nombre), el('small', '', `${fechaCorta(e.fecha)} · ${e.consola || 'XR18'} · ${e.n} parámetros`));
+        const acts = el('div', 'acts');
+        const load = el('button', abierta === e.id ? 'on' : '', 'Cargar…');
+        load.type = 'button';
+        load.onclick = () => { abierta = abierta === e.id ? null : e.id; draw(); };
+        const dl = el('button', '', '⬇');
+        dl.type = 'button'; dl.title = 'Descargar archivo';
+        dl.onclick = async () => { const j = await respuesta(await escFetch('api/escenas/' + encodeURIComponent(e.id)).catch(() => null)); if (j) descargar(j); };
+        const del = el('button', '', '🗑');
+        del.type = 'button'; del.title = 'Borrar';
+        del.onclick = async () => {
+          if (!confirm(`¿Borrar la escena "${e.nombre}"? No se puede deshacer.`)) return;
+          if (await respuesta(await XR.post('api/escenas', { accion: 'borrar', id: e.id }))) { msg = { t: 'Escena borrada.', k: '' }; draw(); }
+        };
+        acts.append(load, dl, del);
+        it.append(info, acts);
+
+        if (abierta === e.id) {
+          // Elegir qué partes cargar (la ganancia y el 48V van desmarcados: es lo más delicado en directo).
+          const box = el('div', 'escload');
+          box.append(el('small', '', 'Qué cargar en la consola:'));
+          const checks = [];
+          for (const [k, t] of Object.entries(partes)) {
+            const lb = el('label');
+            const cb = el('input');
+            cb.type = 'checkbox'; cb.checked = k !== 'entrada'; cb.value = k;
+            lb.append(cb, document.createTextNode(t));
+            box.append(lb);
+            if (k === 'entrada') box.append(el('span', 'warn', '⚠ Cambia la ganancia y enciende/apaga el 48V de cada entrada. Cuidado con micrófonos de cinta.'));
+            checks.push(cb);
+          }
+          const go = el('button', 'primary', 'Cargar en la consola');
+          go.type = 'button';
+          go.onclick = async () => {
+            go.disabled = true;
+            const sel = checks.filter((c) => c.checked).map((c) => c.value);
+            const j = await respuesta(await XR.post('api/escenas', { accion: 'cargar', id: e.id, partes: sel }));
+            if (j) { abierta = null; msg = { t: `Cargada: ${j.enviados} parámetros. Se guardó una copia de lo anterior por si quieres volver.`, k: 'ok' }; draw(); }
+            else go.disabled = false;
+          };
+          const cancel = el('button', '', 'Cancelar');
+          cancel.type = 'button';
+          cancel.onclick = () => { abierta = null; draw(); };
+          const r2 = el('div', 'row end');
+          r2.append(cancel, go);
+          box.append(r2);
+          it.append(box);
+          requestAnimationFrame(() => box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+        }
+        list.append(it);
+      }
+
+      const close = el('button', '', 'Cerrar');
+      close.type = 'button';
+      close.onclick = () => dlg.close();
+      const end = el('div', 'row end');
+      end.append(close);
+      f.append(nuevo, row, el('p', 'escmsg ' + msg.k, msg.t), list,
+        el('p', 'note', 'Las escenas se guardan en la carpeta "escenas" del ordenador donde corre el servidor. Al cargar una, antes se guarda una copia automática de cómo estaba la consola.'), end);
+      dlg.append(f);
+    };
+
+    dlg.innerHTML = '';
+    if (!dlg.open) dlg.showModal();
+    const j = await respuesta(await escFetch('api/escenas').catch(() => null));
+    if (j) partes = j.partes;
+    draw();
+  };
+
+  // ---------------------------------------------------------------- Menú Herramientas
+  // Diálogos que se repintan con datos en vivo (un solo oyente por evento).
+  const vistas = { msg: null, dev: null, hist: null };
+  XR.on('mensajes', () => vistas.msg?.());
+  XR.on('dispositivos', () => { vistas.msg?.(); vistas.dev?.(); });
+  XR.on('historial', () => vistas.hist?.());
+  const TOOLS = [
+    ['Mensajes a músicos', () => openMensajes()],
+    ['Dispositivos', () => openDispositivos(), () => S.dispositivos.filter((d) => !d.tecnico).length],
+    ['Asistente de ganancia', () => openGanancia()],
+    ['Historial y deshacer', () => openHistorial()],
+    ['Escenas', () => $('btnEsc').onclick()],
+    ['Grupos', () => $('btnGroups').onclick()],
+  ];
+  function closeMenu() { $('toolsMenu').hidden = true; $('btnTools').classList.remove('on'); }
+  $('btnTools').onclick = (e) => {
+    e.stopPropagation();
+    const m = $('toolsMenu');
+    if (!m.hidden) { closeMenu(); return; }
+    m.innerHTML = '';
+    for (const [t, fn, count] of TOOLS) {
+      const b = el('button', '', t);
+      const n = count?.();
+      if (n != null) b.append(el('span', 'cnt', String(n)));
+      b.onclick = () => { closeMenu(); fn(); };
+      m.append(b);
+    }
+    const r = $('btnTools').getBoundingClientRect();
+    m.style.top = r.bottom + 6 + 'px';
+    m.style.right = Math.max(8, innerWidth - r.right) + 'px';
+    m.hidden = false;
+    $('btnTools').classList.add('on');
+  };
+  document.addEventListener('click', (e) => { if (!$('toolsMenu').hidden && !e.target.closest('#toolsMenu')) closeMenu(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
+
+  const haceCuanto = (t) => {
+    const m = Math.round((Date.now() - t) / 60000);
+    return m < 1 ? 'ahora' : m < 60 ? `hace ${m} min` : `hace ${Math.floor(m / 60)} h ${m % 60} min`;
+  };
+  const hora = (t) => new Date(t).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const mixLabel = (m) => (m ? `Mezcla ${m} · ${XR.busName(m)}` : 'Eligiendo mezcla');
+  function closeBtn(dlg) { const c = el('button', '', 'Cerrar'); c.type = 'button'; c.onclick = () => dlg.close(); const r = rowOf(c); r.classList.add('end'); return r; }
+
+  // ---------------------------------------------------------------- Mensajes a los músicos
+  const PRESETS = ['Siguiente canción', 'Revisa tu volumen', '¿Me oyes bien?', 'Pausa de 5 minutos', 'Empezamos en 2 minutos', 'Afinad, por favor', 'Última canción'];
+  let msgDestino = 'todos';
+  function openMensajes(destino) {
+    if (destino) msgDestino = destino;
+    const dlg = $('msgDlg');
+    dlg.innerHTML = '';
+    const f = el('div', 'dbody');
+    const sel = el('select');
+    sel.onchange = () => (msgDestino = sel.value);
+    const inp = el('input');
+    inp.type = 'text'; inp.maxLength = 140; inp.placeholder = 'Escribe un mensaje…';
+    const pres = el('div', 'presets');
+    for (const t of PRESETS) {
+      const b = el('button', '', t);
+      b.type = 'button';
+      b.onclick = () => { inp.value = t; inp.focus(); };
+      pres.append(b);
+    }
+    const out = el('p', 'escmsg');
+    const send = el('button', 'primary', 'Enviar');
+    send.type = 'button';
+    send.onclick = async () => {
+      const texto = inp.value.trim();
+      if (!texto) { inp.focus(); return; }
+      const r = await XR.post('api/mensaje', { texto, a: msgDestino });
+      const j = r?.ok ? await r.json() : null;
+      if (!j) { out.textContent = 'No se pudo enviar.'; out.className = 'escmsg err'; return; }
+      inp.value = '';
+      out.textContent = j.destinos ? `Enviado a ${j.destinos} dispositivo${j.destinos > 1 ? 's' : ''}.` : 'Enviado, pero no hay ningún dispositivo conectado en ese destino.';
+      out.className = 'escmsg ' + (j.destinos ? 'ok' : 'err');
+    };
+    inp.onkeydown = (e) => { if (e.key === 'Enter') send.click(); };
+    const row = el('div', 'escnew');
+    row.append(inp, send);
+    const para = el('label', 'sel-row');
+    para.append(el('span', '', 'Para'), sel);
+    const last = el('div');
+    f.append(el('h2', '', 'Mensaje a los músicos'), para, pres, row, out, last, closeBtn(dlg));
+    dlg.append(f);
+
+    // Lo que cambia en vivo: destinos posibles y quién vio el último mensaje.
+    const update = () => {
+      const musicos = S.dispositivos.filter((d) => !d.tecnico);
+      sel.innerHTML = '';
+      sel.append(new Option(`Todos los músicos (${musicos.length})`, 'todos'));
+      for (const m of S.cfg.mezclas) sel.append(new Option(`${mixLabel(m)} (${musicos.filter((d) => d.mix === m).length})`, 'mix:' + m));
+      for (const d of musicos) sel.append(new Option(`Solo este: ${d.equipo} · ${mixLabel(d.mix)} · ${d.ip}`, 'cid:' + d.cid));
+      if (![...sel.options].some((o) => o.value === msgDestino)) msgDestino = 'todos';
+      sel.value = msgDestino;
+      last.innerHTML = '';
+      const m = S.mensajes;
+      if (!m) return;
+      last.className = 'lastmsg';
+      const vistos = m.vistos.map((cid) => S.dispositivos.find((d) => d.cid === cid)).filter(Boolean);
+      const dest = m.a === 'todos' ? 'todos' : m.a.startsWith('mix:') ? mixLabel(Number(m.a.slice(4))) : 'un dispositivo';
+      last.append(el('small', '', `Último · ${hora(m.t)} · para ${dest}`), el('b', '', '«' + m.texto + '»'),
+        el('span', m.vistos.length >= m.destinos && m.destinos ? 'ok' : '', `Visto por ${m.vistos.length} de ${m.destinos}` + (vistos.length ? ': ' + vistos.map((d) => mixLabel(d.mix)).join(', ') : '')));
+    };
+    vistas.msg = () => { if (dlg.open) update(); };
+    update();
+    if (!dlg.open) dlg.showModal();
+    inp.focus();
+  }
+
+  // ---------------------------------------------------------------- Dispositivos conectados
+  function openDispositivos() {
+    const dlg = $('devDlg');
+    const draw = () => {
+      if (!dlg.open) return;
+      dlg.innerHTML = '';
+      const f = el('div', 'dbody');
+      f.append(el('h2', '', `Dispositivos conectados (${S.dispositivos.length})`));
+      const list = el('div', 'devlist');
+      const ICON = { iPhone: '📱', Android: '📱', iPad: '▭', 'Tablet Android': '▭', Mac: '💻', Windows: '💻', Linux: '💻' };
+      for (const d of S.dispositivos) {
+        const it = el('div', 'dev' + (d.tecnico ? ' tec' : ''));
+        it.append(el('span', 'ic', ICON[d.equipo] || '🌐'));
+        const info = el('div');
+        info.append(el('b', '', d.tecnico ? 'Técnico' : mixLabel(d.mix)),
+          el('small', '', `${d.equipo} · ${d.ip} · conectado ${haceCuanto(d.desde)}${d.cid === XR.cid ? ' · este' : ''}`));
+        it.append(info);
+        if (!d.tecnico) {
+          const b = el('button', 'sm', 'Mensaje');
+          b.type = 'button';
+          b.onclick = () => { dlg.close(); openMensajes('cid:' + d.cid); };
+          it.append(b);
+        } else it.append(el('span'));
+        list.append(it);
+      }
+      // Mezclas sin nadie conectado: útil antes de empezar.
+      const vacias = S.cfg.mezclas.filter((m) => !S.dispositivos.some((d) => !d.tecnico && d.mix === m));
+      f.append(list);
+      if (vacias.length) f.append(el('p', 'note', 'Sin nadie conectado: ' + vacias.map(mixLabel).join(', ') + '.'));
+      f.append(closeBtn(dlg));
+      dlg.append(f);
+    };
+    if (!dlg.open) dlg.showModal();
+    vistas.dev = draw;
+    draw();
+  }
+
+  // ---------------------------------------------------------------- Asistente de ganancia
+  // Mide el pico de cada entrada mientras tocan y propone la ganancia para dejar el pico en el objetivo.
+  const GAIN = { a: -12, b: 60 }; // rango del preamp de la XR18 (dB)
+  const gainDb = (f) => GAIN.a + (GAIN.b - GAIN.a) * f;
+  const gainF = (db) => (db - GAIN.a) / (GAIN.b - GAIN.a);
+  function openGanancia() {
+    const dlg = $('gainDlg');
+    const N = 16;
+    let picos = new Array(N).fill(-200), midiendo = false, desde = 0, objetivo = -12, timer = null;
+    const marcados = new Set();
+    const tocados = new Set(); // casillas que el técnico tocó a mano: no las reescribimos
+    dlg.innerHTML = '';
+    const f = el('div', 'dbody');
+    const status = el('p', 'note');
+    const go = el('button', 'primary', 'Empezar a medir');
+    go.type = 'button';
+    const target = el('div', 'seg sm');
+    for (const [v, t] of [[-12, 'Pico −12 dB'], [-18, 'Pico −18 dB (más margen)']]) {
+      const b = el('button', v === objetivo ? 'sel' : '', t);
+      b.type = 'button';
+      b.onclick = () => { objetivo = v; [...target.children].forEach((x) => x.classList.toggle('sel', x === b)); paint(); };
+      target.append(b);
+    }
+    const table = el('div', 'gtab');
+    const rows = [];
+    for (let i = 0; i < N; i++) {
+      const s = S.strips[i];
+      const r = el('label', 'grow');
+      const cb = el('input'); cb.type = 'checkbox';
+      cb.onchange = () => { tocados.add(i); cb.checked ? marcados.add(i) : marcados.delete(i); };
+      const bar = el('span', 'gbar'), fill = el('i'), pk = el('b');
+      bar.append(fill, pk);
+      const zone = el('u'); zone.style.left = (42 / 60) * 100 + '%'; zone.style.width = (12 / 60) * 100 + '%'; bar.append(zone);
+      const c1 = el('span', 'gname', XR.stripName(s)), c2 = el('span', 'gval'), c3 = el('span', 'gval gcur'), c4 = el('span', 'gprop');
+      r.append(cb, c1, bar, c2, c3, c4);
+      table.append(r);
+      rows.push({ cb, fill, pk, c2, c3, c4, r });
+    }
+    const head = el('div', 'grow ghead');
+    head.append(el('span'), el('span', '', 'Canal'), el('span', 'gbarh', 'Nivel (pico)'), el('span', 'gval', 'Pico'), el('span', 'gval gcur', 'Ganancia'), el('span', 'gprop', 'Propuesta'));
+    const apply = el('button', '', 'Aplicar a los marcados');
+    apply.type = 'button';
+    const propuesta = (i) => {
+      const p = picos[i];
+      if (p < -50) return null;
+      const cur = gainDb(S.state[`/headamp/${pad2(i + 1)}/gain`] ?? 0.5);
+      const nuevo = Math.round(Math.max(GAIN.a, Math.min(GAIN.b, cur + (objetivo - p))) * 2) / 2;
+      return { cur, nuevo, delta: nuevo - cur };
+    };
+    function paint() {
+      const now = Date.now();
+      for (let i = 0; i < N; i++) {
+        const R = rows[i];
+        const live = S.meters[i] ?? -200;
+        if (midiendo && live > picos[i]) picos[i] = live;
+        const pos = (d) => clamp((d + 60) / 60) * 100 + '%';
+        R.fill.style.width = pos(live);
+        R.fill.className = live > -3 ? 'hot' : live > -12 ? 'warm' : '';
+        R.pk.style.left = pos(picos[i]);
+        R.pk.hidden = picos[i] < -60;
+        const cur = gainDb(S.state[`/headamp/${pad2(i + 1)}/gain`] ?? 0.5);
+        R.c2.textContent = picos[i] < -60 ? '—' : picos[i].toFixed(1);
+        R.c2.classList.toggle('clip', picos[i] >= -1);
+        R.c3.textContent = (cur > 0 ? '+' : '') + cur.toFixed(1);
+        const pr = propuesta(i);
+        R.c4.textContent = !pr ? (desde ? 'sin señal' : '') : Math.abs(pr.delta) < 1.5 ? 'bien ✓' : `${pr.nuevo > 0 ? '+' : ''}${pr.nuevo.toFixed(1)} (${pr.delta > 0 ? '+' : ''}${pr.delta.toFixed(1)})`;
+        R.c4.className = 'gprop ' + (!pr ? 'muted' : Math.abs(pr.delta) < 1.5 ? 'ok' : pr.delta < 0 ? 'down' : 'up');
+        // Por defecto se marca lo que tiene señal y se aleja más de 1.5 dB del objetivo.
+        if (!tocados.has(i)) { const want = !!pr && Math.abs(pr.delta) >= 1.5; want ? marcados.add(i) : marcados.delete(i); }
+        R.cb.checked = marcados.has(i);
+        R.cb.disabled = !pr;
+        R.r.classList.toggle('off', !pr && !!desde);
+      }
+      const seg = desde ? Math.round(((midiendo ? now : desde.fin) - desde.t) / 1000) : 0;
+      status.textContent = midiendo ? `Midiendo… ${seg} s. Que cada músico toque/cante a su volumen más fuerte.`
+        : desde ? `Medido durante ${seg} s. Revisa las propuestas y pulsa Aplicar.` : 'Pide a todos que toquen o canten como en el momento más fuerte de una canción y pulsa Empezar.';
+      apply.disabled = midiendo || !marcados.size;
+    }
+    go.onclick = () => {
+      if (midiendo) { midiendo = false; desde.fin = Date.now(); go.textContent = 'Volver a medir'; }
+      else { picos = new Array(N).fill(-200); tocados.clear(); midiendo = true; desde = { t: Date.now() }; go.textContent = 'Parar'; }
+      paint();
+    };
+    apply.onclick = () => {
+      let n = 0;
+      for (const i of marcados) { const pr = propuesta(i); if (pr) { XR.send(`/headamp/${pad2(i + 1)}/gain`, gainF(pr.nuevo)); picos[i] += pr.delta; n++; } }
+      tocados.clear();
+      status.textContent = `Aplicado en ${n} canal${n === 1 ? '' : 'es'}. Puedes volver a medir para comprobar (y deshacerlo desde el Historial).`;
+      setTimeout(paint, 300);
+    };
+    const close = el('button', '', 'Cerrar');
+    close.type = 'button';
+    close.onclick = () => dlg.close();
+    const actions = rowOf(go, apply, el('span', 'sp'), close);
+    f.append(el('h2', '', 'Asistente de ganancia'), status, target, head, table, actions,
+      el('p', 'note', 'Ojo: las mezclas de monitores toman la señal después de la ganancia; al cambiarla también cambian los monitores. Mejor hacerlo en la prueba de sonido, antes de ajustar los monitores.'));
+    dlg.append(f);
+    dlg.showModal();
+    paint();
+    timer = setInterval(() => { if (!dlg.open) { clearInterval(timer); return; } paint(); }, 100);
+  }
+
+  // ---------------------------------------------------------------- Historial y deshacer
+  function nombreDe(base) {
+    let m;
+    if ((m = base.match(/^\/headamp\/(\d\d)$/))) base = '/ch/' + m[1];
+    const s = S.strips.find((x) => x.base === base);
+    if (s) return XR.stripName(s);
+    if ((m = base.match(/^\/bus\/(\d)$/))) return XR.busName(Number(m[1]));
+    if ((m = base.match(/^\/fxsend\/(\d)$/))) return fxName(Number(m[1]));
+    if ((m = base.match(/^\/dca\/(\d)$/))) return dcaName(Number(m[1]));
+    if (base === '/lr') return 'Main LR';
+    return base;
+  }
+  // Traduce una dirección OSC a algo legible: [qué, formato del valor]
+  function describir(addr) {
+    let m;
+    const db = (v) => XR.fmtDb(v) + ' dB';
+    const onoff = (v) => (v ? 'encendido' : 'apagado');
+    if ((m = addr.match(/^(\/.+?)\/mix\/(\d\d)\/level$/))) {
+      const n = Number(m[2]);
+      return [`${nombreDe(m[1])} → ${n <= 6 ? 'mezcla ' + XR.busName(n) : 'FX ' + fxName(n - 6)}`, db];
+    }
+    if ((m = addr.match(/^(\/.+?)\/mix\/(\d\d)\/pan$/))) return [`${nombreDe(m[1])}: panorama en ${XR.busName(Number(m[2]))}`, (v) => (Math.abs(v - 0.5) < 0.01 ? 'C' : (v < 0.5 ? 'L' : 'R') + Math.round(Math.abs(v - 0.5) * 200))];
+    if ((m = addr.match(/^\/bus\/(\d)\/mix\/fader$/))) return [`Mezcla ${XR.busName(Number(m[1]))}: volumen general`, db];
+    if ((m = addr.match(/^(\/.+?)\/mix\/fader$/))) return [`${nombreDe(m[1])}: fader`, db];
+    if ((m = addr.match(/^(\/.+?)\/mix\/on$/))) return [`${nombreDe(m[1])}: mute`, (v) => (v === 0 ? 'MUTE' : 'sonando')];
+    if ((m = addr.match(/^(\/.+?)\/mix\/pan$/))) return [`${nombreDe(m[1])}: panorama`, (v) => (Math.abs(v - 0.5) < 0.01 ? 'C' : (v < 0.5 ? 'L' : 'R') + Math.round(Math.abs(v - 0.5) * 200))];
+    if ((m = addr.match(/^(\/.+?)\/mix\/lr$/))) return [`${nombreDe(m[1])}: envío a Main LR`, onoff];
+    if ((m = addr.match(/^(\/.+?)\/config\/name$/))) return [`${nombreDe(m[1])}: nombre`, (v) => `«${v}»`];
+    if ((m = addr.match(/^(\/.+?)\/config\/color$/))) return [`${nombreDe(m[1])}: color`, (v) => String(v)];
+    if ((m = addr.match(/^\/headamp\/(\d\d)\/gain$/))) return [`${nombreDe('/ch/' + m[1])}: ganancia`, (v) => dbf(gainDb(v))];
+    if ((m = addr.match(/^\/headamp\/(\d\d)\/phantom$/))) return [`${nombreDe('/ch/' + m[1])}: 48V`, onoff];
+    if ((m = addr.match(/^(\/.+?)\/eq\/(\d)\/g$/))) return [`${nombreDe(m[1])}: EQ banda ${m[2]} ganancia`, (v) => dbf(v * 30 - 15)];
+    if ((m = addr.match(/^(\/.+?)\/eq\/(\d)\/f$/))) return [`${nombreDe(m[1])}: EQ banda ${m[2]} frecuencia`, (v) => hz(20 * Math.pow(1000, v))];
+    if ((m = addr.match(/^(\/.+?)\/eq\/(\d)\/(\w+)$/))) return [`${nombreDe(m[1])}: EQ banda ${m[2]} ${m[3]}`, (v) => (+v).toFixed(2)];
+    if ((m = addr.match(/^(\/.+?)\/(eq|gate|dyn)\/on$/))) return [`${nombreDe(m[1])}: ${{ eq: 'EQ', gate: 'gate', dyn: 'compresor' }[m[2]]}`, onoff];
+    if ((m = addr.match(/^(\/.+?)\/(gate|dyn|preamp)\/(\w+)$/))) return [`${nombreDe(m[1])}: ${{ gate: 'gate', dyn: 'compresor', preamp: 'preamp' }[m[2]]} ${m[3]}`, (v) => (+v).toFixed(2)];
+    if ((m = addr.match(/^(\/.+?)\/grp\/(dca|mute)$/))) return [`${nombreDe(m[1])}: ${m[2] === 'dca' ? 'DCA' : 'grupos de mute'}`, (v) => [1, 2, 3, 4].filter((g) => v & (1 << (g - 1))).join(', ') || 'ninguno'];
+    if ((m = addr.match(/^\/config\/mute\/(\d)$/))) return [`Grupo de mute ${muteName(Number(m[1]))}`, (v) => (v ? 'MUTE' : 'sonando')];
+    return [addr, (v) => String(typeof v === 'number' ? +v.toFixed(3) : v)];
+  }
+  const quienTxt = (q) => (q.tipo === 'tecnico' ? `Técnico (${q.equipo})` : q.tipo === 'musico' ? `${mixLabel(q.mix)} (${q.equipo})` : 'Desconocido');
+
+  function openHistorial() {
+    const dlg = $('histDlg');
+    let filtro = 'todo';
+    const draw = () => {
+      if (!dlg.open) return;
+      const scroll = dlg.querySelector('.histlist')?.scrollTop || 0;
+      dlg.innerHTML = '';
+      const f = el('div', 'dbody');
+      f.append(el('h2', '', 'Historial de cambios'));
+      const seg = el('div', 'seg sm');
+      for (const [k, t] of [['todo', 'Todo'], ['musico', 'Músicos'], ['tecnico', 'Técnico']]) {
+        const b = el('button', k === filtro ? 'sel' : '', t);
+        b.type = 'button';
+        b.onclick = () => { filtro = k; draw(); };
+        seg.append(b);
+      }
+      const list = el('div', 'histlist');
+      const items = S.historial.filter((h) => filtro === 'todo' || h.quien?.tipo === filtro);
+      if (!items.length) list.append(el('p', 'note', 'Todavía no hay cambios.'));
+      for (const h of items) {
+        const it = el('div', 'hist' + (h.deshecho ? ' undone' : '') + (h.evento ? ' ev' : ''));
+        const info = el('div');
+        if (h.evento) info.append(el('b', '', h.evento));
+        else {
+          const [que, fmt] = describir(h.addr);
+          info.append(el('b', '', que), el('span', 'cambio', `${h.antes === undefined ? '?' : fmt(h.antes)} → ${fmt(h.despues)}`));
+        }
+        info.append(el('small', '', `${hora(h.t)} · ${quienTxt(h.quien || {})}${h.deshace ? ' · deshacer' : ''}${h.deshecho ? ' · deshecho' : ''}`));
+        it.append(info);
+        if (h.addr && !h.deshecho && h.antes !== undefined) {
+          const b = el('button', 'sm', 'Deshacer');
+          b.type = 'button';
+          b.onclick = async () => { b.disabled = true; await XR.post('api/historial', { id: h.id }); };
+          it.append(b);
+        } else it.append(el('span'));
+        list.append(it);
+      }
+      f.append(seg, list, el('p', 'note', 'Se guardan los últimos cambios mientras el servidor está en marcha. Un arrastre de fader cuenta como un solo cambio. Para volver atrás una escena entera, usa la copia "Antes de cargar…" en Escenas.'), closeBtn(dlg));
+      dlg.append(f);
+      dlg.querySelector('.histlist').scrollTop = scroll;
+    };
+    if (!dlg.open) dlg.showModal();
+    fetch('api/historial', { headers: { 'X-Pin': XR.getPin() } }).then((r) => r.json()).then((h) => { S.historial = h; draw(); }).catch(() => draw());
+    vistas.hist = draw;
+    draw();
+  }
+
+  // ---------------------------------------------------------------- Editor de grupos
+  $('btnGroups').onclick = () => {
+    const dlg = $('grpDlg');
+    let grupos = S.grupos.map((g) => ({ nombre: g.nombre, ids: [...g.ids] }));
+    const mutes = [...S.muteNombres];
+    const draw = () => {
+      dlg.innerHTML = '';
+      const f = el('form');
+      f.onsubmit = (e) => e.preventDefault();
+      const names = el('div', 'gnames');
+      grupos.forEach((g, i) => {
+        const r = el('div', 'r');
+        const inp = el('input');
+        inp.type = 'text'; inp.value = g.nombre; inp.maxLength = 24;
+        inp.oninput = () => (g.nombre = inp.value);
+        const del = el('button', '', 'Quitar');
+        del.type = 'button';
+        del.onclick = () => { grupos.splice(i, 1); draw(); };
+        r.append(inp, del);
+        names.append(r);
+      });
+      const add = el('button', '', '+ Añadir grupo');
+      add.type = 'button';
+      add.onclick = () => { grupos.push({ nombre: 'Grupo ' + (grupos.length + 1), ids: [] }); draw(); };
+      const list = el('div', 'glist');
+      for (const s of S.strips) {
+        const r = el('label', 'r');
+        const sel = el('select');
+        sel.append(new Option('— Otros —', '-1'));
+        grupos.forEach((g, i) => sel.append(new Option(g.nombre, String(i))));
+        sel.value = String(grupos.findIndex((g) => g.ids.includes(s.id)));
+        sel.onchange = () => {
+          grupos.forEach((g) => (g.ids = g.ids.filter((x) => x !== s.id)));
+          const gi = Number(sel.value);
+          if (gi >= 0) grupos[gi].ids.push(s.id);
+        };
+        r.append(el('span', '', XR.stripName(s)), sel);
+        list.append(r);
+      }
+      const save = el('button', 'primary', 'Guardar');
+      save.onclick = async () => {
+        const order = S.strips.map((s) => s.id);
+        grupos.forEach((g) => g.ids.sort((a, b) => order.indexOf(a) - order.indexOf(b)));
+        await XR.post('api/grupos', { grupos });
+        await XR.post('api/mutenombres', { nombres: mutes });
+        dlg.close();
+      };
+      const cancel = el('button', '', 'Cancelar');
+      cancel.type = 'button';
+      cancel.onclick = () => dlg.close();
+      const mg = el('div', 'gnames');
+      mutes.forEach((n, i) => {
+        const r = el('div', 'r');
+        const inp = el('input');
+        inp.type = 'text'; inp.value = n; inp.maxLength = 16; inp.placeholder = `Grupo de mute ${i + 1}`;
+        inp.oninput = () => (mutes[i] = inp.value);
+        r.append(el('span', 'mgn', String(i + 1)), inp);
+        mg.append(r);
+      });
+      f.append(el('h2', '', 'Grupos de canales'), el('p', 'note', 'Los grupos se ven en el modo técnico y en las pantallas de los músicos. Cada grupo se puede plegar tocando su nombre.'),
+        names, rowOf(add), list,
+        el('h2', '', 'Nombres de los grupos de mute'), el('p', 'note', 'Los 4 grupos de mute de la consola (botones "Mute" arriba). Qué canales van en cada uno se elige en el editor de canal → Asignar.'), mg,
+        rowOf(cancel, save));
+      f.lastChild.classList.add('end');
+      dlg.append(f);
+    };
+    draw();
+    dlg.showModal();
+  };
+
+  // ---------------------------------------------------------------- Arranque
+  XR.on('structure', render);
+  XR.on('status', () => { if (S.cfg) $('subtitle').textContent = S.mixerName || 'XR18'; });
+  if (XR.getPin()) XR.login(XR.getPin()).then((ok) => { authed = ok; if (!ok) XR.setPin(''); render(); });
+  XR.connect(true);
+}

@@ -1,0 +1,14 @@
+# Datos locales de cada instalación (contienen el PIN y el uso real)
+config.json
+datos.json
+escenas/
+
+# Capturas de pantalla generadas (se regeneran con el simulador)
+capturas/
+
+# Paquete para Windows generado por herramientas/empaquetar-windows.js
+dist/
+
+.DS_Store
+node_modules/
+*.log

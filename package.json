@@ -1,0 +1,11 @@
+{
+  "name": "xr18-monitores",
+  "version": "1.0.0",
+  "description": "Control web de mezclas de monitores (in-ears) para Behringer XR18",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "simulador": "node simulador.js"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,601 @@
+'use strict';
+// Código compartido por la vista de músicos (index.html) y el modo técnico (tecnico.html).
+window.XR = (() => {
+  // ---------- Ley de fader de la XR18 (valor 0..1 <-> dB)
+  const toDb = (f) => f <= 0 ? -Infinity : f >= 0.5 ? f * 40 - 30 : f >= 0.25 ? f * 80 - 50 : f >= 0.0625 ? f * 160 - 70 : f * 480 - 90;
+  const fromDb = (d) => d >= 10 ? 1 : d >= -10 ? (d + 30) / 40 : d >= -30 ? (d + 50) / 80 : d >= -60 ? (d + 70) / 160 : d > -90 ? (d + 90) / 480 : 0;
+  function fmtDb(f) {
+    const d = toDb(f);
+    if (d === -Infinity) return '−∞';
+    if (Math.abs(d) < 0.05) return '0.0';
+    return (d > 0 ? '+' : '') + d.toFixed(1);
+  }
+  const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+  const pad2 = (n) => String(n).padStart(2, '0');
+
+  // Colores de la tira (0-7 normal, 8-15 invertido; 0/8 = sin color)
+  const SCRIBBLE = ['#3a3b3f', '#ff4b4b', '#3fd25a', '#ffd21f', '#3d8bff', '#e05cff', '#33d6e8', '#f2f2f2'];
+  const colorOf = (idx = 0) => ({ c: SCRIBBLE[idx % 8], inv: idx >= 8, off: idx % 8 === 0 });
+
+  // ---------- Estado compartido
+  const S = { state: {}, cfg: null, strips: [], grupos: [], meters: [], rta: [], analisis: null, asistente: {}, deshacer: {}, eqSlots: {}, acoples: { activo: false }, dispositivos: [], mensajes: null, historial: [], muteNombres: ['', '', '', ''], meterMap: null, connected: false, mixerName: '' };
+  const handlers = {};
+  const on = (ev, fn) => (handlers[ev] ||= []).push(fn);
+  const emit = (ev, d) => (handlers[ev] || []).forEach((f) => f(d));
+  const dragging = new Set();
+  const $ = (id) => document.getElementById(id);
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  // ---------- PIN del técnico (solo en esta pestaña)
+  let pin = sessionStorage.getItem('xr-pin') || '';
+  const getPin = () => pin;
+  function setPin(p) { pin = p; if (p) sessionStorage.setItem('xr-pin', p); else sessionStorage.removeItem('xr-pin'); }
+  async function login(p) {
+    try { return (await fetch('api/login', { method: 'POST', headers: { 'X-Pin': p } })).ok; } catch { return false; }
+  }
+  // Identificador de este dispositivo/pestaña (para el panel de dispositivos y el historial).
+  const cid = sessionStorage.getItem('xr-cid') || Math.random().toString(36).slice(2, 12);
+  sessionStorage.setItem('xr-cid', cid);
+  const authHeaders = () => ({ 'Content-Type': 'application/json', 'X-Cid': cid, ...(pin ? { 'X-Pin': pin } : {}) });
+  function post(url, body) {
+    return fetch(url, { method: 'POST', headers: authHeaders(), body: JSON.stringify(body) })
+      .then((r) => { if (r.status === 403) emit('denied'); return r; })
+      .catch(() => null);
+  }
+
+  // ---------- Envío (agrupado, ~25 por segundo por dirección)
+  const outbox = {};
+  let outTimer = null;
+  function send(addr, value) {
+    S.state[addr] = value;
+    outbox[addr] = value;
+    if (!outTimer) outTimer = setTimeout(flushOut, 40);
+    refresh(addr);
+  }
+  function flushOut() {
+    outTimer = null;
+    for (const [addr, value] of Object.entries(outbox)) {
+      delete outbox[addr];
+      post('api/set', { addr, value });
+    }
+  }
+
+  // ---------- Conexión en tiempo real
+  let presMix = 0;
+  function presencia(mix) { presMix = mix || 0; post('api/presencia', { cid, mix: presMix }); }
+  function connect(tecnico, mix = 0) {
+    presMix = mix;
+    const q = new URLSearchParams({ cid });
+    if (tecnico) q.set('tecnico', '1');
+    if (mix) q.set('mix', String(mix));
+    const es = new EventSource('api/events?' + q);
+    // Al reconectar, el servidor nos ve como nuevos: le recordamos la mezcla.
+    es.addEventListener('open', () => { if (!tecnico && presMix) setTimeout(() => presencia(presMix), 300); });
+    es.addEventListener('init', (e) => {
+      const d = JSON.parse(e.data);
+      Object.assign(S, { cfg: d.config, strips: d.strips, grupos: d.grupos, state: d.state, meterMap: d.meterMap, eqSlots: d.eqSlots || {}, acoples: d.acoples || { activo: false }, muteNombres: d.muteNombres || S.muteNombres });
+      setStatus(d.connected, d.mixerName);
+      emit('structure');
+    });
+    es.addEventListener('update', (e) => {
+      const d = JSON.parse(e.data);
+      let structural = false;
+      for (const [a, v] of Object.entries(d)) {
+        if (dragging.has(a)) continue;
+        S.state[a] = v;
+        if (/\/config\/(name|color)$|^\/config\/buslink/.test(a)) structural = true;
+        refresh(a);
+      }
+      if (structural) emit('structure');
+      emit('update', d);
+    });
+    es.addEventListener('meters', (e) => { S.meters = JSON.parse(e.data); });
+    es.addEventListener('rta', (e) => { S.rta = JSON.parse(e.data); emit('rta'); });
+    es.addEventListener('analisis', (e) => { S.analisis = JSON.parse(e.data); emit('analisis'); });
+    es.addEventListener('asistente', (e) => { const d = JSON.parse(e.data); S.asistente[d.canal] = d; emit('asistente', d); });
+    es.addEventListener('deshacer', (e) => { const d = JSON.parse(e.data); S.deshacer[d.canal] = d.disponible; emit('deshacer', d); });
+    es.addEventListener('eqslots', (e) => { const d = JSON.parse(e.data); S.eqSlots[d.canal] = d; emit('eqslots', d); });
+    es.addEventListener('acoples', (e) => { S.acoples = JSON.parse(e.data); emit('acoples'); });
+    es.addEventListener('grupos', (e) => { S.grupos = JSON.parse(e.data); emit('structure'); });
+    es.addEventListener('dispositivos', (e) => { S.dispositivos = JSON.parse(e.data); emit('dispositivos'); });
+    es.addEventListener('mensajes', (e) => { S.mensajes = JSON.parse(e.data); emit('mensajes'); });
+    es.addEventListener('mensaje', (e) => emit('mensaje', JSON.parse(e.data)));
+    es.addEventListener('historial', (e) => { S.historial = JSON.parse(e.data); emit('historial'); });
+    es.addEventListener('mutenombres', (e) => { S.muteNombres = JSON.parse(e.data); emit('structure'); });
+    es.addEventListener('status', (e) => { const d = JSON.parse(e.data); setStatus(d.connected, d.mixerName); });
+    es.onerror = () => setStatus(false, '', 'Sin conexión con el servidor. Reintentando…');
+  }
+
+  function setStatus(c, name, serverMsg) {
+    S.connected = c;
+    if (name) S.mixerName = name;
+    if (!c) S.meters = [];
+    $('dot')?.classList.toggle('on', c && !serverMsg);
+    const b = $('banner');
+    if (b) {
+      b.textContent = serverMsg || (c ? '' : 'La mezcladora no responde. Revisa la red / WiFi.');
+      b.classList.toggle('show', !!serverMsg || !c);
+    }
+    emit('status');
+  }
+
+  // ---------- Registro de elementos que se repintan al cambiar una dirección
+  const reg = new Map();
+  let meterEls = [];
+  function watch(addr, fn) { if (!reg.has(addr)) reg.set(addr, new Set()); reg.get(addr).add(fn); fn(); }
+  function refresh(addr) { reg.get(addr)?.forEach((f) => f()); }
+  function resetWatches() { reg.clear(); meterEls = []; }
+
+  // ---------- Medidores (dB -60..0 -> 0..1)
+  function meterDb(idx) {
+    let m = -200;
+    for (const i of idx || []) { const v = S.meters[i]; if (v != null && v > m) m = v; }
+    return m;
+  }
+  const meterPos = (db) => clamp((db + 60) / 60);
+  // root: si se pasa, recibe la clase "clip" durante 15 s tras llegar a −1 dBFS (aviso de saturación).
+  const CLIP_DB = -1, CLIP_MS = 15000;
+  function addMeter(iEl, idx, horiz = false, root = null) { meterEls.push({ iEl, idx, prop: horiz ? 'width' : 'height', root, clipT: 0, clip: false }); }
+  setInterval(() => {
+    const now = Date.now();
+    for (const m of meterEls) {
+      const db = meterDb(m.idx);
+      if (m.root) {
+        if (db >= CLIP_DB) m.clipT = now;
+        const c = now - m.clipT < CLIP_MS;
+        if (c !== m.clip) { m.clip = c; m.root.classList.toggle('clip', c); emit('clip'); }
+      }
+      if (m.iEl.isConnected) m.iEl.style[m.prop] = (1 - meterPos(db)) * 100 + '%'; // tiras de otras páginas: solo el aviso
+    }
+  }, 70);
+
+  // ---------- Arrastre relativo (tocar no cambia nada; hay que deslizar). Rueda del ratón en escritorio.
+  function bindDrag(target, addr, { axis = 'y', def = 0, pad = 16 } = {}) {
+    let start = 0, startF = 0, pid = null;
+    target.addEventListener('pointerdown', (e) => {
+      pid = e.pointerId; start = axis === 'y' ? e.clientY : e.clientX; startF = S.state[addr] ?? def;
+      target.setPointerCapture(pid); target.classList.add('drag'); dragging.add(addr);
+    });
+    target.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== pid) return;
+      const size = (axis === 'y' ? target.clientHeight : target.clientWidth) - pad;
+      const delta = axis === 'y' ? start - e.clientY : e.clientX - start;
+      send(addr, clamp(startF + delta / Math.max(40, size)));
+    });
+    const end = (e) => { if (e.pointerId !== pid) return; pid = null; target.classList.remove('drag'); dragging.delete(addr); };
+    target.addEventListener('pointerup', end);
+    target.addEventListener('pointercancel', end);
+    target.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      send(addr, clamp((S.state[addr] ?? def) - Math.sign(e.deltaY) * 0.01));
+    }, { passive: false });
+  }
+
+  // ---------- Tira vertical
+  // o: { name, sub, color, addr, meter, muteAddr, muteMode: 'button'|'tag', soloAddr, panAddr, star: {on, toggle}, master, onScribble }
+  function scribble(root, o) {
+    const sc = el('button', 'scribble');
+    const col = colorOf(o.color);
+    sc.style.setProperty('--c', col.c);
+    root.style.setProperty('--c', col.off ? 'var(--acc)' : col.c); // relleno del fader con el color del canal
+    sc.classList.toggle('inv', col.inv);
+    sc.classList.toggle('off', col.off && !col.inv);
+    // Palabras largas ("Guitarra", "Acústica"): letra algo menor para no partirlas.
+    const longest = Math.max(0, ...String(o.name).split(/\s+/).map((w) => w.length));
+    sc.append(el('span', 'nm' + (longest > 6 ? ' long' : ''), o.name));
+    if (o.sub) sc.append(el('small', '', o.sub));
+    sc.title = o.name;
+    if (o.onScribble) sc.onclick = o.onScribble; else sc.tabIndex = -1;
+    return sc;
+  }
+  function panEl(addr) {
+    const pan = el('div', 'pan');
+    const pf = el('div', 'pf'), pc = el('div', 'pc');
+    pan.append(pf, pc);
+    pan.title = 'Panorama (doble toque: centro)';
+    pan.ondblclick = () => send(addr, 0.5);
+    bindDrag(pan, addr, { axis: 'x', def: 0.5, pad: 0 });
+    watch(addr, () => {
+      const p = S.state[addr] ?? 0.5;
+      pf.style.left = Math.min(p, 0.5) * 100 + '%';
+      pf.style.width = Math.abs(p - 0.5) * 100 + '%';
+      pc.style.left = p * 100 + '%';
+    });
+    return pan;
+  }
+
+  function strip(o) {
+    const root = el('div', 'strip' + (o.master ? ' master' : ''));
+    const sc = scribble(root, o);
+    if (o.alerta) { const a = el('span', 'alerta', '⚠'); a.title = 'Saturó (llegó a 0 dB) hace menos de 15 s: baja la ganancia'; sc.append(a); }
+    root.append(sc);
+    if (o.panAddr) root.append(panEl(o.panAddr));
+
+    const fz = el('div', 'fz');
+    if (o.meter) {
+      const m = el('div', 'meter' + (o.meter.length > 1 ? ' st' : ''));
+      const i = el('i');
+      m.append(i);
+      fz.append(m);
+      addMeter(i, o.meter, false, o.alerta ? root : null);
+    }
+    const tr = el('div', 'track');
+    const fill = el('div', 'fill'), u = el('div', 'u'), cap = el('div', 'cap');
+    u.style.top = 'calc(8px + (100% - 16px) * 0.25)';
+    tr.append(fill, u, cap);
+    fz.append(tr);
+    root.append(fz);
+    bindDrag(tr, o.addr);
+
+    const db = el('div', 'db');
+    root.append(db);
+    watch(o.addr, () => {
+      const f = S.state[o.addr] ?? 0;
+      cap.style.top = `calc(8px + (100% - 16px) * ${1 - f})`;
+      fill.style.height = `calc((100% - 16px) * ${f})`;
+      db.textContent = fmtDb(f);
+    });
+
+    if (o.muteAddr && o.muteMode === 'tag') {
+      root.append(el('div', 'mutetag', 'MUTE'));
+      watch(o.muteAddr, () => root.classList.toggle('muted', S.state[o.muteAddr] === 0));
+    }
+    if ((o.muteAddr && o.muteMode === 'button') || o.soloAddr) {
+      const btns = el('div', 'btns');
+      if (o.muteAddr && o.muteMode === 'button') {
+        const m = el('button', 'mute', 'M');
+        m.title = 'Mute';
+        m.onclick = () => send(o.muteAddr, S.state[o.muteAddr] === 0 ? 1 : 0);
+        btns.append(m);
+        watch(o.muteAddr, () => m.classList.toggle('on', S.state[o.muteAddr] === 0));
+      }
+      if (o.soloAddr) {
+        const s = el('button', 'solo', 'S');
+        s.title = 'Solo';
+        s.onclick = () => send(o.soloAddr, S.state[o.soloAddr] ? 0 : 1);
+        btns.append(s);
+        watch(o.soloAddr, () => s.classList.toggle('on', !!S.state[o.soloAddr]));
+      }
+      root.append(btns);
+    }
+    if (o.star) {
+      const st = el('button', 'star' + (o.star.on ? ' on' : ''), '★');
+      st.title = o.star.on ? 'Quitar de "Mis canales"' : 'Fijar en "Mis canales"';
+      st.onclick = o.star.toggle;
+      root.append(st);
+    }
+    return root;
+  }
+
+  // ---------- Fila horizontal (vista de lista en el móvil): nombre | fader + medidor | dB | ★
+  function row(o) {
+    const root = el('div', 'hrow' + (o.master ? ' master' : ''));
+    root.append(scribble(root, o));
+    const hz = el('div', 'hz');
+    const tr = el('div', 'htrack');
+    const fill = el('div', 'fill'), u = el('div', 'u'), cap = el('div', 'cap');
+    u.style.left = 'calc(14px + (100% - 28px) * 0.75)';
+    tr.append(fill, u, cap);
+    hz.append(tr);
+    bindDrag(tr, o.addr, { axis: 'x', pad: 28 });
+    if (o.meter) {
+      const m = el('div', 'meter h');
+      const i = el('i');
+      m.append(i);
+      hz.append(m);
+      addMeter(i, o.meter, true);
+    }
+    if (o.panAddr) hz.append(panEl(o.panAddr));
+    root.append(hz);
+    const side = el('div', 'side');
+    const db = el('div', 'db');
+    side.append(db);
+    if (o.muteAddr && o.muteMode !== 'button') side.append(el('div', 'mutetag', 'MUTE'));
+    if (o.muteAddr) watch(o.muteAddr, () => root.classList.toggle('muted', S.state[o.muteAddr] === 0));
+    if (o.muteMode === 'button' || o.soloAddr) {
+      const btns = el('div', 'btns');
+      if (o.muteAddr && o.muteMode === 'button') {
+        const m = el('button', 'mute', 'M');
+        m.onclick = () => send(o.muteAddr, S.state[o.muteAddr] === 0 ? 1 : 0);
+        watch(o.muteAddr, () => m.classList.toggle('on', S.state[o.muteAddr] === 0));
+        btns.append(m);
+      }
+      if (o.soloAddr) {
+        const so = el('button', 'solo', 'S');
+        so.onclick = () => send(o.soloAddr, S.state[o.soloAddr] ? 0 : 1);
+        watch(o.soloAddr, () => so.classList.toggle('on', !!S.state[o.soloAddr]));
+        btns.append(so);
+      }
+      side.append(btns);
+    }
+    root.append(side);
+    watch(o.addr, () => {
+      const f = S.state[o.addr] ?? 0;
+      cap.style.left = `calc(14px + (100% - 28px) * ${f})`;
+      fill.style.width = `calc((100% - 28px) * ${f})`;
+      db.textContent = fmtDb(f);
+    });
+    if (o.star) {
+      const st = el('button', 'star' + (o.star.on ? ' on' : ''), '★');
+      st.title = o.star.on ? 'Quitar de "Mis canales"' : 'Fijar en "Mis canales"';
+      st.onclick = o.star.toggle;
+      root.append(st);
+    } else root.append(el('span'));
+    return root;
+  }
+
+  // Lista vertical de filas por grupos (plegables).
+  function list(groups, key) {
+    const box = el('div', 'list');
+    for (const g of groups) {
+      const sec = el('section', 'lgrp');
+      const k = `grp-${key}-${g.nombre}`;
+      if (localStorage.getItem(k) === '1') sec.classList.add('closed');
+      const b = el('button', 'lname', g.nombre);
+      b.append(el('span', '', String(g.items.length)));
+      b.onclick = () => { const c = sec.classList.toggle('closed'); localStorage.setItem(k, c ? '1' : '0'); };
+      const rows = el('div', 'lrows');
+      rows.append(...g.items);
+      sec.append(b, rows);
+      box.append(sec);
+    }
+    return box;
+  }
+
+  // Nombres: nunca partir una palabra; si no cabe, letra más pequeña hasta que quepa.
+  function fitNames(root) {
+    for (const n of root.querySelectorAll('.scribble .nm')) {
+      n.style.fontSize = '';
+      let fs = parseFloat(getComputedStyle(n).fontSize);
+      while (n.scrollWidth > n.clientWidth && fs > 8) { fs -= 0.5; n.style.fontSize = fs + 'px'; }
+    }
+  }
+
+  // ---------- Páginas: las tiras que caben en el ancho, sin scroll horizontal.
+  // "Todos" (tablet/PC) encoge las tiras para ver la consola entera de un vistazo.
+  // groups: [{ nombre, items: [elementos .strip] }]
+  const pageOf = {};
+  let relayout = null;
+  const chipsDe = []; // [chip, grupo] de la barra de páginas actual
+  on('clip', () => { for (const [c, g] of chipsDe) c.classList.toggle('clip', g.items.some((it) => it.classList.contains('clip'))); });
+  let resizeT = 0;
+  window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(() => relayout?.(), 80); });
+  on('layout', () => relayout?.());
+
+  function paged(host, key, groups, masters, opts = {}) {
+    const col = el('div', 'mixcol');
+    const bar = el('nav', 'pagebar');
+    const mixer = el('div', 'mixer paged');
+    col.append(bar, mixer);
+    host.append(col, masters);
+    const ovKey = 'todos-' + key[0];
+    let pages = [];
+
+    const px = (v) => parseFloat(v) || 0;
+    function go(i) {
+      pageOf[key] = Math.max(0, Math.min(pages.length - 1, i));
+      relayout();
+    }
+
+    function layout() {
+      if (!mixer.isConnected) return;
+      const narrow = innerWidth <= 600;
+      const over = !narrow && localStorage.getItem(ovKey) === '1';
+      const cs = getComputedStyle(mixer);
+      const W = mixer.clientWidth - px(cs.paddingLeft) - px(cs.paddingRight);
+      const H = mixer.clientHeight - px(cs.paddingTop) - px(cs.paddingBottom);
+      mixer.innerHTML = '';
+      bar.innerHTML = '';
+      mixer.classList.toggle('overview', over);
+      mixer.style.removeProperty('--sw');
+      mixer.style.removeProperty('--sh');
+      const GAP = 6, GGAP = narrow ? 8 : 10, LBL = narrow ? 0 : 34; // en el móvil el nombre del grupo va en la barra
+      const closedK = (g) => `grp-${key[0]}-${g.nombre}`;
+      const isClosed = (g) => !over && localStorage.getItem(closedK(g)) === '1';
+
+      if (over) {
+        // Todas las tiras en 1–3 filas; buscamos el ancho mayor que quepa.
+        const items = [];
+        groups.forEach((g, gi) => g.items.forEach((it, i) => items.push({ it, first: i === 0 && gi > 0 })));
+        const fits = (w, rows) => {
+          let r = 1, x = 0;
+          for (const { first } of items) {
+            const need = (x ? GAP : 0) + (first && x ? 8 : 0) + w;
+            if (x + need > W && x) { r++; x = w; } else x += need;
+          }
+          return r <= rows;
+        };
+        const sw0 = px(getComputedStyle(document.body).getPropertyValue('--sw')) || 84;
+        let best = null;
+        for (let rows = 1; rows <= 3; rows++) {
+          const h = (H - (rows - 1) * GAP) / rows;
+          if (rows > 1 && h < 190) break;
+          let lo = 24, hi = sw0;
+          while (hi - lo > 0.5) { const m = (lo + hi) / 2; if (fits(m, rows)) lo = m; else hi = m; }
+          best = { rows, w: Math.floor(lo), h: Math.floor(h) };
+          if (lo >= 54) break;
+        }
+        mixer.style.setProperty('--sw', best.w + 'px');
+        mixer.style.setProperty('--sh', best.h + 'px');
+        mixer.classList.toggle('tiny', best.w < 54);
+        for (const { it, first } of items) { it.classList.toggle('gfirst', first); mixer.append(it); }
+        const t = el('span', 'pg', `${items.length} canales`);
+        bar.append(t, el('span', 'grow'));
+      } else {
+        // Reparto en páginas: cada grupo arranca con su etiqueta; un grupo puede seguir en la página siguiente.
+        // Se reparte con tiras algo más estrechas (85 %) y luego se ensanchan para llenar el ancho.
+        const base = px(getComputedStyle(document.body).getPropertyValue('--sw')) || 84;
+        const sw = Math.floor(base * 0.85);
+        pages = [];
+        let cur = [], used = 0;
+        const flush = () => { if (cur.length) pages.push(cur); cur = []; used = 0; };
+        for (const g of groups) {
+          if (isClosed(g)) {
+            const cost = (used ? GGAP : 0) + LBL;
+            if (used + cost > W) flush();
+            used += (used ? GGAP : 0) + LBL;
+            cur.push({ g, items: [] });
+            continue;
+          }
+          let seg = null;
+          for (const it of g.items) {
+            let cost = seg ? GAP + sw : (used ? GGAP : 0) + (LBL ? LBL + GAP : 0) + sw;
+            if (used + cost > W && cur.length) { flush(); seg = null; cost = (LBL ? LBL + GAP : 0) + sw; }
+            if (!seg) { seg = { g, items: [] }; cur.push(seg); }
+            seg.items.push(it);
+            used += cost;
+          }
+        }
+        flush();
+        if (!pages.length) pages = [[]];
+        // Ancho común: el que llena la página más apretada (máx. +20 % del normal).
+        let w = base * 1.2;
+        for (const pg of pages.slice(0, -1).length ? pages.slice(0, -1) : pages) {
+          let fixed = 0, n = 0;
+          pg.forEach((seg, i) => {
+            fixed += (i ? GGAP : 0) + (LBL && (seg.items.length || isClosed(seg.g)) ? LBL + (seg.items.length ? GAP : 0) : 0);
+            fixed += Math.max(0, seg.items.length - 1) * GAP;
+            n += seg.items.length;
+          });
+          if (n) w = Math.min(w, (W - fixed) / n);
+        }
+        mixer.style.setProperty('--sw', Math.max(sw, Math.floor(w)) + 'px');
+        const p = Math.max(0, Math.min(pages.length - 1, pageOf[key] ?? 0));
+        pageOf[key] = p;
+        for (const seg of pages[p]) {
+          const gEl = el('section', 'grp' + (isClosed(seg.g) ? ' closed' : ''));
+          if (LBL) {
+            const b = el('button', 'gname', seg.g.nombre);
+            b.onclick = () => {
+              const k = closedK(seg.g);
+              localStorage.setItem(k, localStorage.getItem(k) === '1' ? '0' : '1');
+              relayout();
+            };
+            gEl.append(b);
+          }
+          const box = el('div', 'gstrips');
+          box.append(...seg.items);
+          gEl.append(box);
+          mixer.append(gEl);
+        }
+        // Barra: ‹  grupos (salta a su página)  1/3  ›
+        const prev = el('button', 'nav prev', '‹'), next = el('button', 'nav next', '›');
+        prev.title = 'Página anterior'; next.title = 'Página siguiente';
+        prev.disabled = p === 0; next.disabled = p === pages.length - 1;
+        prev.onclick = () => go(p - 1); next.onclick = () => go(p + 1);
+        const chips = el('div', 'chips');
+        chipsDe.length = 0;
+        const here = new Set(pages[p].map((s) => s.g));
+        for (const g of groups) {
+          const c = el('button', here.has(g) ? 'on' : '', g.nombre);
+          c.classList.toggle('clip', g.items.some((it) => it.classList.contains('clip')));
+          chipsDe.push([c, g]);
+          c.onclick = () => go(pages.findIndex((pg) => pg.some((s) => s.g === g)));
+          chips.append(c);
+        }
+        bar.append(prev, chips, el('span', 'pg', `${p + 1}/${pages.length}`), next);
+        requestAnimationFrame(() => chips.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+      }
+      if (opts.extra) bar.append(opts.extra);
+      if (!narrow) {
+        const ov = el('button', 'ov' + (over ? ' on' : ''), over ? 'Páginas' : 'Todos');
+        ov.title = over ? 'Volver a la vista por páginas' : 'Ver todos los canales a la vez';
+        ov.onclick = () => { localStorage.setItem(ovKey, over ? '0' : '1'); relayout(); };
+        bar.append(ov);
+      }
+    }
+
+    // Deslizar para cambiar de página (fuera de faders y panoramas).
+    let sx = null, sy = 0, swiped = 0;
+    mixer.addEventListener('pointerdown', (e) => {
+      sx = e.target.closest('.track, .pan') || mixer.classList.contains('overview') ? null : e.clientX; sy = e.clientY;
+    });
+    mixer.addEventListener('pointerup', (e) => {
+      if (sx == null) return;
+      const dx = e.clientX - sx, dy = e.clientY - sy;
+      sx = null;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) { swiped = Date.now(); go((pageOf[key] ?? 0) + (dx < 0 ? 1 : -1)); }
+    });
+    mixer.addEventListener('click', (e) => { if (Date.now() - swiped < 400) { e.stopPropagation(); e.preventDefault(); } }, true);
+
+    const fit = () => fitNames(host);
+    relayout = () => { layout(); requestAnimationFrame(fit); };
+    layout();
+    requestAnimationFrame(fit);
+    return { layout, go };
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.target.closest?.('input, select, textarea, dialog') || document.querySelector('dialog[open]')) return;
+    if (e.key === 'ArrowRight' || e.key === 'PageDown') document.querySelector('.pagebar .next:not(:disabled)')?.click();
+    if (e.key === 'ArrowLeft' || e.key === 'PageUp') document.querySelector('.pagebar .prev:not(:disabled)')?.click();
+  });
+
+  // ---------- Grupos plegables
+  function group(nombre, items, key) {
+    const g = el('section', 'grp');
+    const k = `grp-${key}-${nombre}`;
+    if (localStorage.getItem(k) === '1') g.classList.add('closed');
+    const b = el('button', 'gname', nombre);
+    b.onclick = () => { const c = g.classList.toggle('closed'); localStorage.setItem(k, c ? '1' : '0'); };
+    const box = el('div', 'gstrips');
+    box.append(...items);
+    g.append(b, box);
+    return g;
+  }
+
+  // Reparte las tiras visibles en los grupos configurados (+ "Otros" con lo que no esté en ninguno).
+  function groupedStrips(filter) {
+    const visible = S.strips.filter(filter);
+    const used = new Set();
+    const out = [];
+    for (const g of S.grupos) {
+      const items = g.ids.map((id) => visible.find((s) => s.id === id)).filter((s) => s && !used.has(s.id));
+      items.forEach((s) => used.add(s.id));
+      if (items.length) out.push({ nombre: g.nombre, items });
+    }
+    const rest = visible.filter((s) => !used.has(s.id));
+    if (rest.length) out.push({ nombre: 'Otros', items: rest });
+    return out;
+  }
+
+  // ---------- Botones de cabecera
+  const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+  function compactButton(btn) {
+    const apply = (v) => { document.body.classList.toggle('compacta', v); btn.classList.toggle('on', v); };
+    apply(localStorage.getItem('compacta') === '1');
+    btn.onclick = () => { const v = !document.body.classList.contains('compacta'); localStorage.setItem('compacta', v ? '1' : '0'); apply(v); emit('layout'); };
+  }
+
+  let lock = null;
+  async function keepAwake() {
+    try { if ('wakeLock' in navigator && !lock) { lock = await navigator.wakeLock.request('screen'); lock.onrelease = () => (lock = null); } } catch {}
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
+  function fullscreenButton(btn, onFail) {
+    btn.onclick = async () => {
+      const d = document;
+      try {
+        if (d.fullscreenElement || d.webkitFullscreenElement) await (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+        else await (d.documentElement.requestFullscreen || d.documentElement.webkitRequestFullscreen).call(d.documentElement);
+      } catch { onFail?.(); }
+      keepAwake();
+    };
+  }
+
+  const stripName = (s) => S.state[s.base + '/config/name'] || s.label;
+  const stripColor = (s) => S.state[s.base + '/config/color'] ?? 0;
+  const busName = (b) => S.state[`/bus/${b}/config/name`] || `Mezcla ${b}`;
+
+  return {
+    S, on, emit, el, $, toDb, fromDb, fmtDb, clamp, pad2, colorOf, SCRIBBLE,
+    getPin, setPin, login, post, send, connect, presencia, cid, watch, refresh, resetWatches, addMeter, meterDb, bindDrag,
+    strip, row, list, paged, group, groupedStrips, compactButton, cssVar, fullscreenButton, stripName, stripColor, busName,
+  };
+})();

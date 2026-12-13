@@ -1,0 +1,1083 @@
+'use strict';
+// Servidor puente: web (HTTP + SSE) <-> Behringer XR18 (OSC por UDP, puerto 10024).
+// Sin dependencias externas: solo Node.js.
+
+const http = require('http');
+const dgram = require('dgram');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+const { oscMessage, parseOsc, parseMeterBlob } = require('./osc');
+const A = require('./analizador');
+const usb = require('./usb');
+const FB = require('./acoples');
+
+const config = JSON.parse(fs.readFileSync(process.env.XR_CONFIG || path.join(__dirname, 'config.json'), 'utf8'));
+// Mezclas válidas (1-6), sin repetidas y en orden.
+config.mezclas = [...new Set((Array.isArray(config.mezclas) ? config.mezclas : [1, 2, 3, 4, 5, 6]).map(Number))]
+  .filter((n) => n >= 1 && n <= 6).sort((a, b) => a - b);
+const DATOS = process.env.XR_DATOS || path.join(__dirname, 'datos.json');
+const MIXER_PORT = 10024;
+const WEB_PORT = Number(process.env.PORT || config.puertoWeb || 8080);
+const ESTEREO = config.estereo === true; // mono por defecto
+const PIN = String(config.pinTecnico ?? '').trim();
+// Direcciones que aún hay que confirmar con la consola real (ver diagnostico.js).
+const RTA_FUENTE = config.rtaFuente || '/-stat/rta/source'; // confirmada con diagnostico.js (XR18 1.16)
+const RTA_DESPLAZAMIENTO = Number(config.rtaDesplazamiento ?? 0);
+let mixerIp = process.env.XR_IP || config.ipMezcladora || null;
+let mixerName = '';
+
+// ---------------------------------------------------------------- Modelo de la XR18
+
+const BUSES = [1, 2, 3, 4, 5, 6];
+const FXS = [1, 2, 3, 4];
+const pad2 = (n) => String(n).padStart(2, '0');
+
+// meter: índices en /meters/1 (16 canales, aux L/R, FX1-4 L/R, 6 buses, 4 FX sends, LR, monitor)
+const STRIPS = [];
+for (let c = 1; c <= 16; c++) STRIPS.push({ id: 'ch' + pad2(c), label: 'Canal ' + c, base: '/ch/' + pad2(c), kind: 'ch', meter: [c - 1] });
+STRIPS.push({ id: 'aux', label: 'Aux / USB', base: '/rtn/aux', kind: 'rtn', meter: [16, 17] });
+for (const f of FXS) STRIPS.push({ id: 'fx' + f, label: 'FX ' + f, base: '/rtn/' + f, kind: 'rtn', meter: [16 + f * 2, 17 + f * 2] });
+const BUS_METER = (b) => [25 + b];
+const FXSEND_METER = (f) => [31 + f];
+const LR_METER = [36, 37];
+
+const sendAddr = (strip, bus) => `${strip.base}/mix/${pad2(bus)}/level`;
+
+function defaultGroups() {
+  return [
+    { nombre: 'Canales', ids: STRIPS.filter((s) => s.kind === 'ch').map((s) => s.id) },
+    { nombre: 'Retornos y FX', ids: STRIPS.filter((s) => s.kind === 'rtn').map((s) => s.id) },
+  ];
+}
+let datos = { grupos: defaultGroups() };
+try { datos = { ...datos, ...JSON.parse(fs.readFileSync(DATOS, 'utf8')) }; } catch { /* primera vez */ }
+datos.eqSlots ||= {};  // canal -> { activo, nombres, slots }: EQ 1 / EQ 2 por canal
+datos.muteNombres ||= ['', '', '', '']; // nombres de los 4 grupos de mute (la consola no los guarda)
+datos.muescas ||= {};  // destino ('/lr', '/bus/N', '/ch/NN') -> bandas puestas por el detector de acoples
+const guardarDatos = () => fs.writeFile(DATOS, JSON.stringify(datos, null, 2), (e) => e && console.error('No se pudo guardar datos.json:', e.message));
+
+// ---- Permisos
+
+// Músicos: solo envíos a su bus, volumen general del bus y panorama si su mezcla es estéreo.
+const MUSICO = [
+  /^\/ch\/(0[1-9]|1[0-6])\/mix\/0[1-6]\/level$/,
+  /^\/rtn\/(aux|[1-4])\/mix\/0[1-6]\/level$/,
+];
+const MASTER_RE = /^\/bus\/([1-6])\/mix\/fader$/;
+const PAN_RE = [/^\/ch\/(0[1-9]|1[0-6])\/mix\/0[135]\/pan$/, /^\/rtn\/(aux|[1-4])\/mix\/0[135]\/pan$/];
+const LINK_PAIRS = ['1-2', '3-4', '5-6'];
+
+function musicianCanWrite(addr) {
+  if (PAN_RE.some((re) => re.test(addr))) {
+    const bus = Number(addr.match(/\/mix\/0([135])\/pan$/)[1]);
+    return ESTEREO && config.mezclas.includes(bus) && state[`/config/buslink/${bus}-${bus + 1}`] === 1;
+  }
+  const m = addr.match(/\/mix\/0([1-6])\/level$/) || addr.match(MASTER_RE);
+  if (!m || !config.mezclas.includes(Number(m[1]))) return false;
+  if (MASTER_RE.test(addr)) return config.permitirVolumenGeneral !== false;
+  return MUSICO.some((re) => re.test(addr));
+}
+
+// Técnico (con PIN): mezcla, procesado, nombres y colores, ganancias, solo.
+const TECNICO = [
+  /^\/(ch\/(0[1-9]|1[0-6])|rtn\/(aux|[1-4])|bus\/[1-6]|fxsend\/[1-4]|lr)\/(config\/(name|color)|mix\/[a-z0-9/]+|preamp\/[a-z]+|gate\/[a-z]+|dyn\/[a-z]+|eq\/(on|[1-6]\/[a-z]+))$/,
+  /^\/headamp\/(0[1-9]|1[0-6])\/(gain|phantom)$/,
+  /^\/-stat\/solosw\/\d\d$/,
+  /^\/ch\/(0[1-9]|1[0-6])\/grp\/(dca|mute)$/,       // asignación a DCA / grupos de mute (máscara de bits)
+  /^\/dca\/[1-4]\/(on|fader|config\/(name|color))$/,
+  /^\/config\/mute\/[1-4]$/,
+];
+const techCanWrite = (addr) => TECNICO.some((re) => re.test(addr));
+
+// Tipo OSC de cada dirección: el que nos dio la consola o, si no, por patrón.
+const types = {};
+const INT_RE = /\/(on|color|mode|type|ratio|phantom|invert|hpon|lr|auto|\d\d)$|^\/config\/buslink\/|\/grp\/(dca|mute)$|^\/config\/mute\/\d$/;
+function typeOf(addr) {
+  if (types[addr]) return types[addr];
+  if (addr.endsWith('/name')) return 's';
+  return INT_RE.test(addr) && !addr.endsWith('/level') ? 'i' : 'f';
+}
+
+// ---- Consultas iniciales
+
+function allQueryAddresses() {
+  const list = [];
+  for (const s of STRIPS) {
+    list.push(s.base + '/config/name', s.base + '/config/color', s.base + '/mix/on', s.base + '/mix/fader', s.base + '/mix/pan');
+    for (const b of BUSES) list.push(sendAddr(s, b));
+    for (const b of [1, 3, 5]) list.push(`${s.base}/mix/${pad2(b)}/pan`);
+  }
+  for (const p of LINK_PAIRS) list.push('/config/buslink/' + p);
+  for (const b of BUSES) list.push(`/bus/${b}/config/name`, `/bus/${b}/config/color`, `/bus/${b}/mix/fader`, `/bus/${b}/mix/on`, `/bus/${b}/mix/pan`);
+  for (const f of FXS) list.push(`/fxsend/${f}/config/name`, `/fxsend/${f}/config/color`, `/fxsend/${f}/mix/fader`, `/fxsend/${f}/mix/on`);
+  list.push('/lr/mix/fader', '/lr/mix/on', '/lr/mix/pan');
+  // Procesado de canales (modo técnico)
+  for (let c = 1; c <= 16; c++) {
+    const b = '/ch/' + pad2(c);
+    list.push(`/headamp/${pad2(c)}/gain`, `/headamp/${pad2(c)}/phantom`,
+      b + '/preamp/invert', b + '/preamp/hpon', b + '/preamp/hpf',
+      ...['on', 'mode', 'thr', 'range', 'attack', 'hold', 'release'].map((k) => b + '/gate/' + k),
+      ...['on', 'thr', 'ratio', 'knee', 'mgain', 'attack', 'release', 'mix', 'auto'].map((k) => b + '/dyn/' + k),
+      b + '/eq/on', ...[1, 2, 3, 4].flatMap((n) => ['type', 'f', 'g', 'q'].map((k) => `${b}/eq/${n}/${k}`)),
+      b + '/mix/lr', ...FXS.map((f) => `${b}/mix/${pad2(6 + f)}/level`));
+  }
+  for (const b of ['/lr', ...BUSES.map((n) => '/bus/' + n)]) {
+    list.push(b + '/eq/on', ...[1, 2, 3, 4, 5, 6].flatMap((n) => ['type', 'f', 'g', 'q'].map((k) => `${b}/eq/${n}/${k}`)));
+  }
+  // DCA y grupos de mute de la consola
+  for (const d of [1, 2, 3, 4]) list.push(`/dca/${d}/on`, `/dca/${d}/fader`, `/dca/${d}/config/name`, `/dca/${d}/config/color`, `/config/mute/${d}`);
+  for (let c = 1; c <= 16; c++) list.push(`/ch/${pad2(c)}/grp/dca`, `/ch/${pad2(c)}/grp/mute`);
+  for (let i = 1; i <= 36; i++) list.push('/-stat/solosw/' + pad2(i));
+  return list;
+}
+
+// ---------------------------------------------------------------- UDP
+
+const state = {};
+const udp = dgram.createSocket('udp4');
+let lastSeen = 0;
+let connected = false;
+let sendQueue = [];
+let sendTimer = null;
+
+function sendNow(address, args) {
+  if (!mixerIp) return;
+  udp.send(oscMessage(address, args), MIXER_PORT, mixerIp);
+}
+
+function enqueue(address) {
+  sendQueue.push(address);
+  if (sendTimer) return;
+  sendTimer = setInterval(() => {
+    for (let k = 0; k < 2; k++) { const a = sendQueue.shift(); if (a) sendNow(a); }
+    if (!sendQueue.length) { clearInterval(sendTimer); sendTimer = null; }
+  }, 3);
+}
+
+function queryAll() {
+  sendQueue = [];
+  allQueryAddresses().forEach(enqueue);
+}
+
+// ---- Medidores
+let meters = [];
+let rta = [];
+let rtaUntil = 0;
+let meterDirty = false;
+let rtaDirty = false;
+let rtaCanal = 0;
+
+function subscribeMeters() {
+  sendNow('/meters', [{ type: 's', value: '/meters/1' }]);
+  if (Date.now() < rtaUntil) sendNow('/meters', [{ type: 's', value: '/meters/4' }]);
+}
+
+udp.on('message', (buf, rinfo) => {
+  const msg = parseOsc(buf);
+  if (!msg) return;
+  if (msg.address === '/xinfo') {
+    if (!mixerIp) {
+      mixerIp = rinfo.address;
+      console.log(`Mezcladora encontrada en ${mixerIp}`);
+    }
+    if (rinfo.address !== mixerIp) return;
+    mixerName = `${msg.args[1]?.value || ''} (${msg.args[2]?.value || 'XR'})`.trim();
+  }
+  if (rinfo.address !== mixerIp) return;
+  lastSeen = Date.now();
+  if (!connected) {
+    connected = true;
+    console.log(`Conectado a ${mixerName || mixerIp} · IP ${mixerIp}`);
+    sendNow('/xremote');
+    subscribeMeters();
+    queryAll();
+    // Si el detector de acoples estaba en marcha, sigue (como un FBD de hardware).
+    if (datos.fbd.activo && !fbd.activo) setTimeout(iniciarFbd, 3000);
+    broadcast('status', statusPayload());
+  }
+  if (msg.address === '/meters/1' && msg.args[0]?.type === 'b') { meters = parseMeterBlob(msg.args[0].value); meterDirty = true; return; }
+  if (msg.address === '/meters/4' && msg.args[0]?.type === 'b') {
+    rta = parseMeterBlob(msg.args[0].value); rtaDirty = true;
+    if (!usbStop && rta.length) { feed(A.toGrid(rta), 'rta'); detectar(rta, null); }
+    return;
+  }
+  const a = msg.args[0];
+  if (a && msg.address !== '/xinfo' && a.type !== 'b') {
+    types[msg.address] = a.type;
+    setState(msg.address, a.value);
+  }
+});
+
+udp.on('error', (e) => console.error('UDP:', e.message));
+
+udp.bind(0, () => {
+  udp.setBroadcast(true);
+  tick();
+  setInterval(tick, 3000);
+});
+
+function broadcastAddresses() {
+  const out = new Set(['255.255.255.255']);
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const i of list || []) {
+      if (i.family !== 'IPv4' || i.internal) continue;
+      const ip = i.address.split('.').map(Number);
+      const mask = i.netmask.split('.').map(Number);
+      out.add(ip.map((o, k) => (o | (~mask[k] & 255))).join('.'));
+    }
+  }
+  return [...out];
+}
+
+let tickCount = 0;
+function tick() {
+  tickCount++;
+  if (!mixerIp) {
+    const m = oscMessage('/xinfo');
+    for (const addr of broadcastAddresses()) udp.send(m, MIXER_PORT, addr);
+    return;
+  }
+  sendNow('/xinfo');
+  // /xremote y /meters caducan a los 10 s; se renuevan cada ~6 s.
+  if (tickCount % 2 === 0) { sendNow('/xremote'); subscribeMeters(); }
+  if (connected && Date.now() - lastSeen > 12000) {
+    connected = false;
+    meters = [];
+    console.log('Se perdió la conexión con la mezcladora. Reintentando…');
+    broadcast('status', statusPayload());
+  }
+  if (connected && tickCount % 40 === 0) queryAll();
+}
+
+// ---------------------------------------------------------------- Estado y difusión
+
+const clients = new Set(); // { res, tecnico }
+let pending = {};
+let flushTimer = null;
+
+function setState(address, value) {
+  if (state[address] === value) return;
+  if (address.endsWith('/mix/fader')) fbdFader(address);
+  state[address] = value;
+  pending[address] = value;
+  if (!flushTimer) flushTimer = setTimeout(flush, 40);
+}
+
+function flush() {
+  flushTimer = null;
+  const p = pending;
+  pending = {};
+  broadcast('update', p);
+}
+
+function broadcast(event, data, onlyTech = false) {
+  const line = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const c of clients) if (!onlyTech || c.tecnico) c.res.write(line);
+}
+
+// Medidores a ~12 fps; RTA solo a quien está en modo técnico.
+setInterval(() => {
+  if (meterDirty && clients.size) { meterDirty = false; broadcast('meters', meters.map((v) => Math.round(v * 2) / 2)); }
+  if (rtaDirty && Date.now() < rtaUntil) { rtaDirty = false; broadcast('rta', rta.map((v) => Math.round(v)), true); }
+}, 80);
+
+function statusPayload() {
+  return { connected, mixerName: mixerName || mixerIp || '' };
+}
+
+setInterval(() => { for (const c of clients) c.res.write(': ping\n\n'); }, 15000);
+
+// ---------------------------------------------------------------- Analizador (espectro, resonancias, asistente)
+
+const USB_CFG = config.audioUSB?.activo ? config.audioUSB : null;
+const USB_OK = !!USB_CFG && usb.hasFfmpeg();
+if (USB_CFG && !USB_OK) console.log('  ⚠  audioUSB activado pero ffmpeg no está instalado (brew install ffmpeg). Se usará el RTA de la consola.');
+let usbStop = null, usbCanal = 0, usbTimer = null;
+let avgP = null;          // media de potencia (suavizado exponencial)
+let fuente = 'rta';
+let captura = null;       // { canal, perfil, fin, frames, niveles }
+const deshacer = {};      // canal -> valores anteriores
+
+// Activa el análisis del canal durante ms milisegundos (RTA de la consola o USB).
+function analizar(ch, ms) {
+  if (fbd.activo) return; // el detector de acoples está usando el analizador
+  fuenteRTA(ch, ch - 1, ms);
+  if (USB_OK && (usbCanal !== ch || !usbStop)) {
+    usbStop?.();
+    usbCanal = ch;
+    usbStop = usb.start(USB_CFG, ch, (sp) => { feed(sp, 'usb'); detectar(sp, sp.fino); });
+  }
+  clearTimeout(usbTimer);
+  usbTimer = setTimeout(() => { usbStop?.(); usbStop = null; }, rtaUntil - Date.now() + 500);
+}
+
+// Cambia la fuente del RTA de la consola. key: número de canal o 'o:<salida>'; idx: posición en la lista de la consola.
+function fuenteRTA(key, idx, ms) {
+  if (rtaCanal !== key) {
+    rtaCanal = key;
+    avgP = null;
+    sendNow(RTA_FUENTE, [{ type: 'i', value: idx + RTA_DESPLAZAMIENTO }]);
+  }
+  const wasOff = Date.now() >= rtaUntil;
+  rtaUntil = Math.max(rtaUntil, Date.now() + ms);
+  if (wasOff) subscribeMeters();
+}
+
+function feed(spec, src) {
+  fuente = src;
+  const p = spec.map((v) => Math.pow(10, v / 10));
+  avgP = avgP ? avgP.map((v, i) => v * 0.8 + p[i] * 0.2) : p;
+  if (captura && captura.canal === rtaCanal) {
+    captura.frames.push(spec);
+  }
+}
+
+// Envía el espectro suavizado y las resonancias a los técnicos (~4 veces por segundo).
+setInterval(() => {
+  if (!avgP || Date.now() >= rtaUntil) return;
+  const esp = avgP.map((v) => 10 * Math.log10(v + 1e-12));
+  broadcast('analisis', {
+    canal: rtaCanal, fuente,
+    espectro: esp.map((v) => Math.round(v * 10) / 10),
+    resonancias: A.resonancias(esp, { min: 4 }),
+  }, true);
+}, 250);
+
+function iniciarCaptura(ch, perfil, segundos) {
+  analizar(ch, segundos * 1000 + 3000);
+  captura = { canal: ch, perfil, inicio: Date.now(), fin: Date.now() + segundos * 1000, frames: [], niveles: [] };
+  const t = setInterval(() => {
+    const c = captura;
+    const lvl = meters[ch - 1];
+    if (lvl != null) c.niveles.push(lvl);
+    const prog = Math.min(1, (Date.now() - c.inicio) / (c.fin - c.inicio));
+    broadcast('asistente', { canal: ch, estado: 'escuchando', progreso: Math.round(prog * 100) / 100 }, true);
+    if (prog < 1) return;
+    clearInterval(t);
+    captura = null;
+    const base = '/ch/' + pad2(ch);
+    const r = c.frames.length < 5
+      ? { error: 'No llegaron datos del analizador. Comprueba la conexión con la consola (y el RTA con diagnostico.js).' }
+      : A.asistente(base, perfil, A.powerMean(c.frames), c.niveles, state);
+    broadcast('asistente', { canal: ch, estado: r.error ? 'error' : 'listo', ...r }, true);
+  }, 100);
+}
+
+// ---------------------------------------------------------------- Detector de acoples (FBD en las salidas)
+// Un detector por salida (Main LR y Mezclas 1-6), cada uno con sus muescas en la EQ de 6 bandas de esa salida.
+// El RTA de la consola analiza una fuente cada vez: el servidor va rotando por las salidas activas,
+// se queda más tiempo si ve algo sospechoso y salta a la salida cuyo fader se está moviendo (ring-out).
+
+// Número de cada salida en /-stat/rta/source, observado en la XR18 (firmware 1.16) desde la MIX-APP:
+// canales 1-16 = 0-15, aux = 16, FX 1-4 = 17-20, Bus 1-6 = 21-26, FX sends = 27-30, Main LR = 31.
+const RTA_SALIDAS = { lr: 31, b1: 21, b2: 22, b3: 23, b4: 24, b5: 25, b6: 26, ...(config.rtaSalidas || {}) };
+const ESPERA_CAMBIO = 250;  // ms tras cambiar la fuente del RTA antes de fiarse del espectro
+const TURNO = 1300;         // ms por salida en la rotación
+const TURNO_MAX = 4000;     // ms si hay un pico sospechoso creciendo
+const FOCO = 6000;          // ms que se queda en una salida cuyo fader se acaba de mover
+
+datos.fbd = { escena: 'prueba', modo: 'manual', max: -12, activo: false, salidas: {}, ...(datos.fbd || {}) };
+const fbd = { activo: false, det: {}, lista: [], actual: null, desde: 0, foco: null };
+let fbdId = 0;
+
+// Salidas físicas; un par de mezclas enlazadas en la consola es una sola salida estéreo.
+function salidas() {
+  const out = [{ id: 'lr', nombre: 'Main LR', bases: ['/lr'], fader: '/lr/mix/fader' }];
+  for (const b of BUSES) {
+    const odd = b % 2 === 1, pair = odd ? `${b}-${b + 1}` : `${b - 1}-${b}`;
+    const linked = state['/config/buslink/' + pair] === 1;
+    if (linked && !odd) continue;
+    const name = (n) => state[`/bus/${n}/config/name`] || '';
+    out.push(linked
+      ? { id: 'b' + b, nombre: `Mezcla ${pair}`, sub: name(b), bases: [`/bus/${b}`, `/bus/${b + 1}`], fader: `/bus/${b}/mix/fader` }
+      : { id: 'b' + b, nombre: `Mezcla ${b}`, sub: name(b), bases: [`/bus/${b}`], fader: `/bus/${b}/mix/fader` });
+  }
+  return out;
+}
+const salidaOn = (id) => datos.fbd.salidas[id] !== false; // por defecto, todas
+const salidaDe = (id) => salidas().find((o) => o.id === id);
+
+function muescasDe(o) {
+  const propias = datos.muescas[o.bases[0]] || [];
+  return FB.bandas(o.bases[0], 6, state).filter((b) => propias.includes(b.n) && b.g < -0.2)
+    .map((b) => ({ banda: b.n, f: Math.round(FB.fDe(b.v) * 10) / 10, g: Math.round(b.g * 4) / 4 }));
+}
+
+function estadoFbd() {
+  const c = datos.fbd;
+  return {
+    activo: fbd.activo, escena: c.escena, modo: c.modo, max: c.max, actual: fbd.actual,
+    foco: fbd.foco && fbd.foco.hasta > Date.now() ? fbd.foco.id : null,
+    salidas: salidas().map((o) => ({
+      id: o.id, nombre: o.nombre, sub: o.sub, on: salidaOn(o.id), base: o.bases[0],
+      muescas: muescasDe(o), libres: FB.contarLibres(o.bases[0], 6, state),
+      // Las 6 bandas de la EQ de la salida: muesca del detector, usada por ti, o libre.
+      bandas: FB.bandas(o.bases[0], 6, state).map((b) => {
+        const propia = (datos.muescas[o.bases[0]] || []).includes(b.n) && b.g < -0.2;
+        const libre = b.type !== 0 && b.type !== 5 && Math.abs(b.g) < 0.3;
+        return { n: b.n, tipo: propia ? 'muesca' : libre ? 'libre' : 'usada', f: Math.round(FB.fDe(b.v)), g: Math.round(b.g * 4) / 4 };
+      }),
+      eqOn: !!state[o.bases[0] + '/eq/on'],
+    })),
+    lista: fbd.lista.slice(-20),
+  };
+}
+const avisarFbd = () => broadcast('acoples', estadoFbd(), true);
+
+function aplicarMuesca(e) {
+  const o = salidaDe(e.salida);
+  if (!o) return;
+  const base = o.bases[0];
+  const propias = (datos.muescas[base] ||= []);
+  const r = FB.muesca(base, 6, e.f, state, propias, { max: datos.fbd.max });
+  // En un par enlazado, la misma muesca en las dos mezclas.
+  for (const b of o.bases) for (const c of r.cambios) writeOsc(c.addr.replace(base, b), c.value);
+  if (r.banda && !propias.includes(r.banda)) {
+    propias.push(r.banda);
+    for (const b of o.bases.slice(1)) datos.muescas[b] = [...propias];
+    guardarDatos();
+  }
+  Object.assign(e, { estado: r.estado, banda: r.banda, g: r.g, fConsola: r.f && Math.round(r.f * 10) / 10 });
+  if (r.cambios.length) fbd.det[o.id]?.pausa(e.f, 1500);
+  if (r.cambios.length) registrarEvento(`Acoples en ${o.nombre}: ${r.estado === 'profundizada' ? 'muesca más honda' : 'muesca'} en ${Math.round(e.f)} Hz (${r.g} dB, banda ${r.banda})`);
+  console.log(`Acoples ${o.nombre}: ${e.f} Hz → ${r.estado}${r.banda ? ` (banda ${r.banda}, ${r.g} dB)` : ''}`);
+}
+
+function detectar(spec, fino) {
+  if (!fbd.activo || typeof rtaCanal !== 'string' || rtaCanal !== 'o:' + fbd.actual) return;
+  if (Date.now() - fbd.desde < ESPERA_CAMBIO) return;
+  const id = fbd.actual;
+  const det = (fbd.det[id] ||= new FB.Detector(datos.fbd.escena));
+  const nuevos = det.push(spec, Date.now(), fino);
+  for (const a of nuevos) {
+    let e = fbd.lista.find((x) => x.salida === id && Math.abs(Math.log2(x.f / a.f)) < 1 / 12 && x.estado !== 'quitada');
+    if (e?.estado === 'ignorada') continue;
+    if (e) Object.assign(e, a, { veces: e.veces + 1, t: Date.now() });
+    else { e = { id: ++fbdId, salida: id, ...a, veces: 1, t: Date.now(), estado: 'pendiente' }; fbd.lista.push(e); }
+    if (datos.fbd.modo === 'auto') aplicarMuesca(e);
+    else { e.estado = e.banda ? 'persiste' : 'pendiente'; console.log(`Acoples ${id}: ${a.f} Hz (+${a.prominencia} dB) → ${e.estado}`); }
+  }
+  if (nuevos.length) { fbd.lista = fbd.lista.slice(-20); avisarFbd(); }
+}
+
+function irA(id) {
+  fbd.actual = id;
+  fbd.desde = Date.now();
+  fuenteRTA('o:' + id, RTA_SALIDAS[id], 3000);
+}
+
+// Rotación por las salidas activas.
+setInterval(() => {
+  if (!fbd.activo) return;
+  const now = Date.now();
+  const activas = salidas().filter((o) => salidaOn(o.id)).map((o) => o.id);
+  if (!activas.length) { fbd.actual = null; return; }
+  const wasOff = now >= rtaUntil;
+  rtaUntil = Math.max(rtaUntil, now + 3000);
+  if (wasOff) subscribeMeters();
+  if (fbd.foco && (fbd.foco.hasta < now || !activas.includes(fbd.foco.id))) fbd.foco = null;
+  if (fbd.foco) { if (fbd.actual !== fbd.foco.id) irA(fbd.foco.id); return; }
+  if (!activas.includes(fbd.actual)) { irA(activas[0]); return; }
+  const t = now - fbd.desde;
+  const sospecha = (fbd.det[fbd.actual]?.tracks || []).some((tr) => !tr.avisado && tr.frames >= 3);
+  if (t < TURNO || (sospecha && t < TURNO_MAX)) return;
+  if (activas.length > 1) irA(activas[(activas.indexOf(fbd.actual) + 1) % activas.length]);
+  else fbd.desde = now;
+}, 100);
+
+// Ring-out: al mover el fader de una salida, el detector se queda escuchándola.
+function fbdFader(addr) {
+  if (!fbd.activo) return;
+  const o = salidas().find((x) => x.fader === addr || x.bases.some((b) => b + '/mix/fader' === addr));
+  if (o && salidaOn(o.id)) fbd.foco = { id: o.id, hasta: Date.now() + FOCO };
+}
+
+function iniciarFbd() {
+  fbd.activo = true;
+  fbd.det = {};
+  fbd.actual = null;
+  datos.fbd.activo = true;
+  guardarDatos();
+  console.log(`Detector de acoples en marcha (${datos.fbd.modo}, ${datos.fbd.escena}): ${salidas().filter((o) => salidaOn(o.id)).map((o) => o.nombre).join(', ')}`);
+}
+function pararFbd() {
+  fbd.activo = false;
+  fbd.actual = null;
+  fbd.foco = null;
+  datos.fbd.activo = false;
+  guardarDatos();
+}
+
+// Estado (muescas, bandas libres, salida actual) para los técnicos, una vez por segundo.
+setInterval(() => { if (fbd.activo) avisarFbd(); }, 1000);
+
+// ---------------------------------------------------------------- EQ 1 / EQ 2 por canal
+// Dos ajustes de EQ (con el paso alto) por canal, para cuando dos personas usan el mismo micrófono.
+// La consola siempre tiene el ajuste activo; al cambiar, se guarda el actual y se carga el otro.
+const eqSlotAddrs = (ch) => {
+  const b = '/ch/' + pad2(ch);
+  return [b + '/eq/on', b + '/preamp/hpon', b + '/preamp/hpf',
+    ...[1, 2, 3, 4].flatMap((n) => ['type', 'f', 'g', 'q'].map((k) => `${b}/eq/${n}/${k}`))];
+};
+const eqSnap = (ch) => Object.fromEntries(eqSlotAddrs(ch).filter((a) => state[a] !== undefined).map((a) => [a, state[a]]));
+
+// ---------------------------------------------------------------- HTTP
+
+function pinOk(req) {
+  const p = String(req.headers['x-pin'] || '');
+  if (!PIN || p.length !== PIN.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(p), Buffer.from(PIN));
+}
+
+function readJson(req, cb, max = 20000) {
+  let body = '';
+  req.on('data', (c) => { body += c; if (body.length > max) req.destroy(); });
+  req.on('end', () => { try { cb(JSON.parse(body)); } catch { cb(null); } });
+}
+
+function writeOsc(addr, value) {
+  const t = typeOf(addr);
+  let v = value;
+  if (t === 's') v = String(value).replace(/[^\x20-\x7EÀ-ÿ]/g, '').slice(0, 12);
+  else if (t === 'i') v = Math.max(0, Math.min(100, Math.round(Number(value))));
+  else v = Math.min(1, Math.max(0, Number(value)));
+  if (t !== 's' && !Number.isFinite(v)) return false;
+  sendNow(addr, [{ type: t, value: v }]);
+  setState(addr, v);
+  return true;
+}
+
+// ---------------------------------------------------------------- Dispositivos conectados
+function equipoDe(ua = '') {
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && /Mobile/.test(ua))) return 'iPad';
+  if (/iPhone/.test(ua)) return 'iPhone';
+  if (/Android/.test(ua)) return /Mobile/.test(ua) ? 'Android' : 'Tablet Android';
+  if (/Macintosh|Mac OS X/.test(ua)) return 'Mac';
+  if (/Windows/.test(ua)) return 'Windows';
+  if (/Linux/.test(ua)) return 'Linux';
+  return 'Navegador';
+}
+const clientePorCid = (cid) => [...clients].find((c) => c.cid === String(cid || '')) || null;
+function listaDispositivos() {
+  return [...clients].map((c) => ({ cid: c.cid, ip: c.ip, equipo: c.equipo, tecnico: c.tecnico, mix: c.mix, desde: c.desde }))
+    .sort((a, b) => (a.tecnico - b.tecnico) || (a.mix - b.mix) || (a.desde - b.desde));
+}
+let avisoDisp = null;
+const avisarDispositivos = () => { clearTimeout(avisoDisp); avisoDisp = setTimeout(() => broadcast('dispositivos', listaDispositivos(), true), 150); };
+
+// ---------------------------------------------------------------- Mensajes del técnico a los músicos
+let ultimoMensaje = null; // { id, texto, a, t, destinos: Set(cid), vistos: Set(cid) }
+const paraCliente = (m, c) => !c.tecnico && (m.a === 'todos' || m.a === 'mix:' + c.mix || m.a === 'cid:' + c.cid);
+const mensajePublico = (m) => ({ id: m.id, texto: m.texto, t: m.t });
+const estadoMensaje = () => ultimoMensaje && {
+  id: ultimoMensaje.id, texto: ultimoMensaje.texto, a: ultimoMensaje.a, t: ultimoMensaje.t,
+  destinos: ultimoMensaje.destinos.size, vistos: [...ultimoMensaje.vistos],
+};
+function enviarMensaje(texto, a) {
+  const m = { id: crypto.randomUUID().slice(0, 8), texto, a, t: Date.now(), destinos: new Set(), vistos: new Set() };
+  const line = `event: mensaje\ndata: ${JSON.stringify(mensajePublico(m))}\n\n`;
+  for (const c of clients) if (paraCliente(m, c)) { c.res.write(line); m.destinos.add(c.cid); }
+  ultimoMensaje = m;
+  broadcast('mensajes', estadoMensaje(), true);
+  return m;
+}
+
+// ---------------------------------------------------------------- Historial de cambios (para deshacer)
+// Un arrastre de fader son decenas de envíos: se agrupan en una sola entrada (mismo origen y dirección, < 4 s).
+const historial = [];
+let histId = 0;
+function quienDe(c) {
+  if (!c) return { tipo: 'desconocido' };
+  return { tipo: c.tecnico ? 'tecnico' : 'musico', mix: c.mix, equipo: c.equipo, ip: c.ip };
+}
+function registrar(c, addr, antes, despues, extra = {}) {
+  if (addr.startsWith('/-stat/') || antes === despues) return;
+  const quien = quienDe(c);
+  const now = Date.now();
+  const last = historial.find((h) => h.addr === addr && now - h.t2 < 4000);
+  if (last && last.cid === c?.cid && !last.deshecho) {
+    last.despues = despues; last.t2 = now;
+    if (last.antes === despues) historial.splice(historial.indexOf(last), 1); // volvió a donde estaba
+  } else {
+    historial.unshift({ id: ++histId, t: now, t2: now, cid: c?.cid, quien, addr, antes, despues, ...extra });
+    historial.length = Math.min(historial.length, 400);
+  }
+  avisarHistorial();
+}
+function registrarEvento(texto, c = null) {
+  historial.unshift({ id: ++histId, t: Date.now(), t2: Date.now(), cid: c?.cid, quien: quienDe(c), evento: texto });
+  historial.length = Math.min(historial.length, 400);
+  avisarHistorial();
+}
+let avisoHist = null;
+const avisarHistorial = () => { clearTimeout(avisoHist); avisoHist = setTimeout(() => broadcast('historial', historial.slice(0, 150), true), 300); };
+
+// ---------------------------------------------------------------- Escenas
+// Una escena es una foto de todos los parámetros que la app lee de la consola (+ grupos y EQ 1/EQ 2 de la app).
+// Se guardan como JSON en escenas/ junto al servidor; se pueden descargar, subir y cargar por partes.
+const ESCENAS = process.env.XR_ESCENAS || path.join(__dirname, 'escenas');
+const FORMATO = 'xr18-web-escena';
+const ESCENA_ADDRS = new Set(allQueryAddresses().filter((a) => !a.startsWith('/-stat/')));
+const PARTES = {
+  nombres: 'Nombres y colores',
+  main: 'Main LR: faders, mutes, panorama y envíos a FX',
+  monitores: 'Mezclas de monitores (envíos y masters de buses)',
+  procesado: 'Procesado de canales (HPF, gate, compresor, EQ)',
+  salidas: 'EQ de las salidas (Main y buses, incluye muescas)',
+  entrada: 'Ganancia y 48V',
+  app: 'Grupos y EQ 1 / EQ 2 de la app',
+};
+function parteDe(a) {
+  if (/\/config\/(name|color)$/.test(a)) return 'nombres';
+  if (a.startsWith('/headamp/')) return 'entrada';
+  if (/^\/ch\/\d\d\/(preamp|gate|dyn|eq)\//.test(a)) return 'procesado';
+  if (/^\/(lr|bus\/\d)\/eq\//.test(a)) return 'salidas';
+  if (a.startsWith('/config/buslink/') || /\/mix\/0[1-6]\/(level|pan)$/.test(a) || /^\/bus\/\d\/mix\//.test(a)) return 'monitores';
+  return 'main';
+}
+const slug = (t) => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'escena';
+const idValido = (id) => typeof id === 'string' && /^[a-z0-9-]{1,80}$/.test(id);
+
+function escenaActual(nombre) {
+  const valores = {};
+  for (const a of ESCENA_ADDRS) if (state[a] !== undefined) valores[a] = state[a];
+  return {
+    formato: FORMATO, version: 1, nombre: String(nombre || 'Escena').slice(0, 60), fecha: new Date().toISOString(),
+    consola: mixerName || 'XR18', valores,
+    app: { grupos: datos.grupos, eqSlots: datos.eqSlots || {} },
+  };
+}
+// Limpia una escena (propia o subida): solo direcciones conocidas y valores del tipo correcto.
+function limpiarEscena(e) {
+  if (!e || typeof e !== 'object' || e.formato !== FORMATO || !e.valores || typeof e.valores !== 'object') return null;
+  const valores = {};
+  for (const [a, v] of Object.entries(e.valores)) {
+    if (!ESCENA_ADDRS.has(a)) continue;
+    if (typeOf(a) === 's' ? typeof v === 'string' : Number.isFinite(v)) valores[a] = v;
+  }
+  if (!Object.keys(valores).length) return null;
+  const app = e.app && typeof e.app === 'object' ? e.app : {};
+  return {
+    formato: FORMATO, version: 1, nombre: String(e.nombre || 'Escena').slice(0, 60),
+    fecha: typeof e.fecha === 'string' ? e.fecha.slice(0, 40) : new Date().toISOString(),
+    consola: String(e.consola || '').slice(0, 40), valores,
+    app: { grupos: Array.isArray(app.grupos) ? app.grupos : null, eqSlots: app.eqSlots && typeof app.eqSlots === 'object' ? app.eqSlots : null },
+  };
+}
+function guardarEscena(e) {
+  fs.mkdirSync(ESCENAS, { recursive: true });
+  const d = new Date();
+  const stamp = `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}`;
+  const id = `${stamp}-${slug(e.nombre)}`;
+  let final = id;
+  for (let i = 2; fs.existsSync(path.join(ESCENAS, final + '.json')); i++) final = `${id}-${i}`;
+  fs.writeFileSync(path.join(ESCENAS, final + '.json'), JSON.stringify(e, null, 1));
+  return final;
+}
+function leerEscena(id) {
+  if (!idValido(id)) return null;
+  try { return limpiarEscena(JSON.parse(fs.readFileSync(path.join(ESCENAS, id + '.json'), 'utf8'))); } catch { return null; }
+}
+function listaEscenas() {
+  let files = [];
+  try { files = fs.readdirSync(ESCENAS).filter((f) => f.endsWith('.json')); } catch { return []; }
+  return files.map((f) => {
+    const id = f.slice(0, -5);
+    const e = leerEscena(id);
+    return e && { id, nombre: e.nombre, fecha: e.fecha, consola: e.consola, n: Object.keys(e.valores).length };
+  }).filter(Boolean).sort((a, b) => b.fecha.localeCompare(a.fecha));
+}
+
+// Envío pausado (unos 650 mensajes/s) para no saturar la consola al cargar una escena.
+let cargaCola = [], cargaTimer = null;
+function cargarEscena(e, partes) {
+  const quiero = new Set(partes);
+  const cambios = Object.entries(e.valores).filter(([a]) => quiero.has(parteDe(a)));
+  // Los enlaces de buses primero: cambian cómo se interpretan los envíos.
+  cambios.sort(([a], [b]) => (b.startsWith('/config/') ? 1 : 0) - (a.startsWith('/config/') ? 1 : 0));
+  cargaCola.push(...cambios);
+  if (!cargaTimer) {
+    cargaTimer = setInterval(() => {
+      for (let k = 0; k < 2; k++) { const c = cargaCola.shift(); if (c) writeOsc(c[0], c[1]); }
+      if (!cargaCola.length) { clearInterval(cargaTimer); cargaTimer = null; }
+    }, 3);
+  }
+  if (quiero.has('salidas')) { datos.muescas = {}; avisarFbd(); } // las muescas de la escena ya no son "del detector"
+  if (quiero.has('app')) {
+    const ids = new Set(STRIPS.map((x) => x.id));
+    if (e.app.grupos) {
+      datos.grupos = e.app.grupos.slice(0, 20).map((g) => ({
+        nombre: String(g?.nombre || 'Grupo').slice(0, 24), ids: (Array.isArray(g?.ids) ? g.ids : []).filter((id) => ids.has(id)),
+      }));
+      broadcast('grupos', datos.grupos);
+    }
+    if (e.app.eqSlots) {
+      datos.eqSlots = {};
+      for (const [ch, v] of Object.entries(e.app.eqSlots)) if (Number(ch) >= 1 && Number(ch) <= 16 && v && typeof v === 'object') datos.eqSlots[Number(ch)] = v;
+      for (const [ch, v] of Object.entries(datos.eqSlots)) broadcast('eqslots', { canal: Number(ch), ...v }, true);
+    }
+  }
+  guardarDatos();
+  return cambios.length;
+}
+
+const PUBLIC = path.join(__dirname, 'public');
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://x');
+
+  if (url.pathname === '/api/events') {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+    res.write(`event: init\ndata: ${JSON.stringify({
+      config: {
+        mezclas: config.mezclas, canalesOcultos: config.canalesOcultos || [],
+        permitirVolumenGeneral: config.permitirVolumenGeneral !== false, estereo: ESTEREO, tecnico: !!PIN,
+      },
+      strips: STRIPS, meterMap: { bus: BUSES.map(BUS_METER), fxsend: FXS.map(FXSEND_METER), lr: LR_METER },
+      grupos: datos.grupos, eqSlots: datos.eqSlots, acoples: estadoFbd(), muteNombres: datos.muteNombres, state, ...statusPayload(),
+    })}\n\n`);
+    const who = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+    const cid = String(url.searchParams.get('cid') || '').replace(/[^a-z0-9]/gi, '').slice(0, 24) || crypto.randomUUID().slice(0, 8);
+    const client = {
+      res, cid, ip: who, tecnico: url.searchParams.get('tecnico') === '1',
+      mix: Number(url.searchParams.get('mix')) || 0, equipo: equipoDe(req.headers['user-agent']), desde: Date.now(),
+    };
+    clients.add(client);
+    if (client.tecnico) {
+      res.write(`event: dispositivos\ndata: ${JSON.stringify(listaDispositivos())}\n\n`);
+      res.write(`event: mensajes\ndata: ${JSON.stringify(estadoMensaje())}\n\n`);
+    } else if (ultimoMensaje && Date.now() - ultimoMensaje.t < 10 * 60000 && paraCliente(ultimoMensaje, client) && !ultimoMensaje.vistos.has(cid)) {
+      res.write(`event: mensaje\ndata: ${JSON.stringify(mensajePublico(ultimoMensaje))}\n\n`); // se perdió el aviso por reconectar
+    }
+    avisarDispositivos();
+    console.log(`Dispositivo conectado: ${who} · ${client.equipo}${client.tecnico ? ' [técnico]' : client.mix ? ' [mezcla ' + client.mix + ']' : ''} (${clients.size} en total)`);
+    req.on('close', () => {
+      clients.delete(client);
+      avisarDispositivos();
+      console.log(`Dispositivo desconectado: ${who} (${clients.size} en total)`);
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/login' && req.method === 'POST') {
+    if (pinOk(req)) { res.writeHead(204).end(); return; }
+    setTimeout(() => res.writeHead(403).end(), 800); // frena los intentos a ciegas
+    return;
+  }
+
+  if (url.pathname === '/api/set' && req.method === 'POST') {
+    readJson(req, (b) => {
+      if (!b || typeof b.addr !== 'string' || !['number', 'string'].includes(typeof b.value)) { res.writeHead(400).end(); return; }
+      const allowed = musicianCanWrite(b.addr) || (pinOk(req) && techCanWrite(b.addr));
+      if (!allowed) { res.writeHead(403).end(); return; }
+      const antes = state[b.addr];
+      const ok = writeOsc(b.addr, b.value);
+      // Sin dispositivo identificado (p. ej. la pestaña se reconectó): si trae PIN, es el técnico.
+      const c = clientePorCid(req.headers['x-cid']) || (pinOk(req) ? { cid: 'pin', tecnico: true, equipo: equipoDe(req.headers['user-agent']), ip: '' } : null);
+      if (ok) registrar(c, b.addr, antes, state[b.addr]);
+      res.writeHead(ok ? 204 : 400).end();
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/rta' && req.method === 'POST') {
+    if (!pinOk(req)) { res.writeHead(403).end(); return; }
+    readJson(req, (b) => {
+      const ch = Number(b?.canal);
+      if (!(ch >= 1 && ch <= 16)) { res.writeHead(400).end(); return; }
+      analizar(ch, 10000);
+      res.writeHead(204).end();
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/asistente' && req.method === 'POST') {
+    if (!pinOk(req)) { res.writeHead(403).end(); return; }
+    readJson(req, (b) => {
+      const ch = Number(b?.canal);
+      if (!(ch >= 1 && ch <= 16) || !A.PERFILES[b?.perfil]) { res.writeHead(400).end(); return; }
+      if (captura) { res.writeHead(409).end(); return; }
+      if (fbd.activo) {
+        broadcast('asistente', { canal: ch, estado: 'error', error: 'El detector de acoples está usando el analizador. Detenlo para usar el asistente.' }, true);
+        res.writeHead(204).end(); return;
+      }
+      iniciarCaptura(ch, b.perfil, Math.min(20, Math.max(4, Number(b.segundos) || 8)));
+      res.writeHead(204).end();
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/aplicar' && req.method === 'POST') {
+    if (!pinOk(req)) { res.writeHead(403).end(); return; }
+    readJson(req, (b) => {
+      const ch = Number(b?.canal);
+      const cambios = Array.isArray(b?.cambios) ? b.cambios.slice(0, 60) : [];
+      if (!(ch >= 1 && ch <= 16) || !cambios.length || !cambios.every((c) => typeof c?.addr === 'string' && techCanWrite(c.addr) && typeof c.value === 'number')) {
+        res.writeHead(400).end(); return;
+      }
+      // Guarda lo que había para poder deshacer
+      const prev = new Map();
+      for (const c of cambios) if (!prev.has(c.addr) && state[c.addr] !== undefined) prev.set(c.addr, state[c.addr]);
+      deshacer[ch] = [...prev].map(([addr, value]) => ({ addr, value }));
+      for (const c of cambios) writeOsc(c.addr, c.value);
+      broadcast('deshacer', { canal: ch, disponible: true }, true);
+      res.writeHead(204).end();
+    });
+    return;
+  }
+
+  // Cortar una resonancia detectada: usa una banda de EQ libre (o la más cercana). Se puede deshacer.
+  if (url.pathname === '/api/cortar' && req.method === 'POST') {
+    if (!pinOk(req)) { res.writeHead(403).end(); return; }
+    readJson(req, (b) => {
+      const ch = Number(b?.canal), f = Number(b?.f), g = Number(b?.ganancia), q = Number(b?.q);
+      if (!(ch >= 1 && ch <= 16) || !(f >= 20 && f <= 20000) || !(g >= -15 && g <= 0) || !(q >= 0.3 && q <= 10)) { res.writeHead(400).end(); return; }
+      const cambios = A.corteResonancia('/ch/' + pad2(ch), { f, ganancia: g, q }, state);
+      const prev = new Map();
+      for (const c of cambios) if (!prev.has(c.addr) && state[c.addr] !== undefined) prev.set(c.addr, state[c.addr]);
+      deshacer[ch] = [...prev].map(([addr, value]) => ({ addr, value }));
+      for (const c of cambios) writeOsc(c.addr, c.value);
+      broadcast('deshacer', { canal: ch, disponible: true }, true);
+      res.writeHead(204).end();
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/deshacer' && req.method === 'POST') {
+    if (!pinOk(req)) { res.writeHead(403).end(); return; }
+    readJson(req, (b) => {
+      const ch = Number(b?.canal);
+      const list = deshacer[ch];
+      if (!list) { res.writeHead(404).end(); return; }
+      for (const c of list) writeOsc(c.addr, c.value);
+      delete deshacer[ch];
+      broadcast('deshacer', { canal: ch, disponible: false }, true);
+      res.writeHead(204).end();
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/eqslot' && req.method === 'POST') {
+    if (!pinOk(req)) { res.writeHead(403).end(); return; }
+    readJson(req, (b) => {
+      const ch = Number(b?.canal), slot = Number(b?.slot);
+      if (!(ch >= 1 && ch <= 16) || !(slot === 1 || slot === 2)) { res.writeHead(400).end(); return; }
+      const e = datos.eqSlots[ch] || { activo: 1, nombres: ['', ''], slots: [null, null] };
+      if (typeof b.nombre === 'string') {
+        e.nombres[slot - 1] = b.nombre.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 16);
+      } else if (slot !== e.activo) {
+        e.slots[e.activo - 1] = eqSnap(ch);
+        const destino = e.slots[slot - 1];
+        if (destino) {
+          for (const [a, v] of Object.entries(destino)) if (eqSlotAddrs(ch).includes(a)) writeOsc(a, v);
+        } else {
+          e.slots[slot - 1] = eqSnap(ch); // la primera vez, EQ 2 parte de una copia de EQ 1
+        }
+        e.activo = slot;
+        console.log(`Canal ${ch}: EQ ${slot}${e.nombres[slot - 1] ? ' (' + e.nombres[slot - 1] + ')' : ''}`);
+      }
+      datos.eqSlots[ch] = e;
+      guardarDatos();
+      broadcast('eqslots', { canal: ch, ...e }, true);
+      res.writeHead(204).end();
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/acoples' && req.method === 'POST') {
+    if (!pinOk(req)) { res.writeHead(403).end(); return; }
+    readJson(req, (b) => {
+      const ok = () => { avisarFbd(); res.writeHead(204).end(); };
+      const bad = (c = 400) => res.writeHead(c).end();
+      switch (b?.accion) {
+        case 'config': {
+          const c = datos.fbd;
+          if (b.escena !== undefined) { if (!FB.ESCENAS[b.escena]) return bad(); if (c.escena !== b.escena) fbd.det = {}; c.escena = b.escena; }
+          if (b.modo !== undefined) { if (!['manual', 'auto'].includes(b.modo)) return bad(); c.modo = b.modo; }
+          if (b.max !== undefined) { const m = Number(b.max); if (!(m >= -15 && m <= -6)) return bad(); c.max = m; }
+          if (b.salida !== undefined) { if (!salidaDe(b.salida)) return bad(); c.salidas[b.salida] = !!b.on; }
+          guardarDatos();
+          return ok();
+        }
+        case 'iniciar': if (captura) return bad(409); iniciarFbd(); return ok();
+        case 'parar': pararFbd(); return ok();
+        case 'cortar': case 'ignorar': {
+          const e = fbd.lista.find((x) => x.id === Number(b.id));
+          if (!e) return bad(404);
+          if (b.accion === 'cortar') aplicarMuesca(e);
+          else { e.estado = 'ignorada'; fbd.det[e.salida]?.pausa(e.f, 24 * 3600e3); }
+          return ok();
+        }
+        case 'quitar': case 'limpiar': {
+          const objetivo = b.accion === 'limpiar' && !b.salida ? salidas() : [salidaDe(b.salida)].filter(Boolean);
+          if (!objetivo.length) return bad();
+          for (const o of objetivo) {
+            const propias = datos.muescas[o.bases[0]] || [];
+            const quitar = b.accion === 'limpiar' ? [...propias] : propias.filter((n) => n === Number(b.banda));
+            // Lo quitado no se vuelve a cortar enseguida: 20 s sin vigilar esas frecuencias.
+            for (const n of quitar) fbd.det[o.id]?.pausa(FB.fDe(state[`${o.bases[0]}/eq/${n}/f`] ?? 0.5), 20000);
+            for (const base of o.bases) {
+              for (const n of quitar) writeOsc(`${base}/eq/${n}/g`, 0.5);
+              datos.muescas[base] = propias.filter((n) => !quitar.includes(n));
+            }
+            console.log(`Acoples ${o.nombre}: quitadas ${quitar.length ? 'bandas ' + quitar.join(', ') : 'ninguna'}`);
+            for (const e of fbd.lista) if (e.salida === o.id && quitar.includes(e.banda)) { e.estado = 'quitada'; e.banda = null; }
+          }
+          guardarDatos();
+          return ok();
+        }
+        default: return bad();
+      }
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/mutenombres' && req.method === 'POST') {
+    if (!pinOk(req)) { res.writeHead(403).end(); return; }
+    readJson(req, (b) => {
+      if (!Array.isArray(b?.nombres)) { res.writeHead(400).end(); return; }
+      datos.muteNombres = [0, 1, 2, 3].map((i) => String(b.nombres[i] || '').trim().slice(0, 16));
+      guardarDatos();
+      broadcast('mutenombres', datos.muteNombres);
+      res.writeHead(204).end();
+    });
+    return;
+  }
+  if (url.pathname === '/api/grupos' && req.method === 'POST') {
+    if (!pinOk(req)) { res.writeHead(403).end(); return; }
+    readJson(req, (b) => {
+      const ids = new Set(STRIPS.map((s) => s.id));
+      if (!Array.isArray(b?.grupos)) { res.writeHead(400).end(); return; }
+      const grupos = b.grupos.slice(0, 20).map((g) => ({
+        nombre: String(g.nombre || 'Grupo').slice(0, 24),
+        ids: (Array.isArray(g.ids) ? g.ids : []).filter((id) => ids.has(id)),
+      }));
+      datos.grupos = grupos;
+      guardarDatos();
+      broadcast('grupos', grupos);
+      res.writeHead(204).end();
+    });
+    return;
+  }
+
+  // Músico: avisa en qué mezcla está (para el panel de dispositivos) y que vio un mensaje.
+  if (url.pathname === '/api/presencia' && req.method === 'POST') {
+    readJson(req, (b) => {
+      const c = clientePorCid(b?.cid);
+      if (c) { c.mix = Number(b.mix) >= 1 && Number(b.mix) <= 6 ? Number(b.mix) : 0; avisarDispositivos(); }
+      res.writeHead(204).end();
+    });
+    return;
+  }
+  if (url.pathname === '/api/visto' && req.method === 'POST') {
+    readJson(req, (b) => {
+      if (ultimoMensaje && b?.id === ultimoMensaje.id && clientePorCid(b.cid)) {
+        ultimoMensaje.vistos.add(String(b.cid));
+        broadcast('mensajes', estadoMensaje(), true);
+      }
+      res.writeHead(204).end();
+    });
+    return;
+  }
+  if (url.pathname === '/api/mensaje' && req.method === 'POST') {
+    if (!pinOk(req)) { res.writeHead(403).end(); return; }
+    readJson(req, (b) => {
+      const texto = String(b?.texto || '').trim().slice(0, 140);
+      const a = /^(todos|mix:[1-6]|cid:[a-z0-9]{1,24})$/i.test(String(b?.a)) ? String(b.a) : null;
+      if (!texto || !a) { res.writeHead(400).end(); return; }
+      const m = enviarMensaje(texto, a);
+      console.log(`Mensaje a ${a}: "${texto}" (${m.destinos.size} dispositivos)`);
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ destinos: m.destinos.size }));
+    });
+    return;
+  }
+  if (url.pathname === '/api/historial') {
+    if (!pinOk(req)) { res.writeHead(403).end(); return; }
+    if (req.method === 'GET') { res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(historial.slice(0, 150))); return; }
+    readJson(req, (b) => {
+      const h = historial.find((x) => x.id === Number(b?.id));
+      if (!h || !h.addr || h.deshecho || h.antes === undefined) { res.writeHead(409).end(); return; }
+      const actual = state[h.addr];
+      writeOsc(h.addr, h.antes);
+      h.deshecho = true;
+      registrar(clientePorCid(req.headers['x-cid']), h.addr, actual, state[h.addr], { deshace: h.id });
+      res.writeHead(204).end();
+    });
+    return;
+  }
+
+  if (url.pathname === '/api/escenas' || url.pathname.startsWith('/api/escenas/')) {
+    if (!pinOk(req)) { res.writeHead(403).end(); return; }
+    const json = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+    const id = decodeURIComponent(url.pathname.slice('/api/escenas/'.length));
+    if (req.method === 'GET') {
+      if (url.pathname === '/api/escenas') return json(200, { escenas: listaEscenas(), partes: PARTES });
+      if (id === 'actual') return json(200, escenaActual(url.searchParams.get('nombre') || `${mixerName || 'XR18'} ${new Date().toLocaleString('es')}`));
+      const e = leerEscena(id);
+      return e ? json(200, e) : json(404, { error: 'No existe esa escena.' });
+    }
+    if (req.method !== 'POST') { res.writeHead(405).end(); return; }
+    readJson(req, (b) => {
+      if (!b) return json(400, { error: 'Petición no válida.' });
+      if (b.accion === 'guardar') {
+        if (!connected) return json(409, { error: 'La mezcladora no está conectada: no hay nada que guardar.' });
+        const e = escenaActual(String(b.nombre || '').trim() || 'Escena');
+        const nuevo = guardarEscena(e);
+        console.log(`Escena guardada: "${e.nombre}" (${Object.keys(e.valores).length} parámetros)`);
+        return json(200, { id: nuevo, escenas: listaEscenas() });
+      }
+      if (b.accion === 'subir') {
+        const e = limpiarEscena(b.escena);
+        if (!e) return json(400, { error: 'El archivo no es una escena de esta app.' });
+        const nuevo = guardarEscena(e);
+        return json(200, { id: nuevo, escenas: listaEscenas() });
+      }
+      if (b.accion === 'cargar') {
+        if (!connected) return json(409, { error: 'La mezcladora no está conectada.' });
+        const e = leerEscena(b.id);
+        if (!e) return json(404, { error: 'No existe esa escena.' });
+        const partes = (Array.isArray(b.partes) ? b.partes : []).filter((p) => PARTES[p]);
+        if (!partes.length) return json(400, { error: 'Elige al menos una parte de la escena.' });
+        // Copia de seguridad automática para poder deshacer.
+        const copia = guardarEscena(escenaActual(`Antes de cargar «${e.nombre}»`.slice(0, 60)));
+        const n = cargarEscena(e, partes);
+        console.log(`Escena cargada: "${e.nombre}" · ${partes.join(', ')} · ${n} parámetros (copia: ${copia})`);
+        registrarEvento(`Escena cargada: «${e.nombre}» (${n} parámetros). Copia previa: «Antes de cargar…»`, clientePorCid(req.headers['x-cid']));
+        return json(200, { enviados: n, copia, escenas: listaEscenas() });
+      }
+      if (b.accion === 'borrar') {
+        if (!idValido(b.id)) return json(400, { error: 'Escena no válida.' });
+        try { fs.unlinkSync(path.join(ESCENAS, b.id + '.json')); } catch { return json(404, { error: 'No existe esa escena.' }); }
+        return json(200, { escenas: listaEscenas() });
+      }
+      return json(400, { error: 'Acción desconocida.' });
+    }, 3_000_000);
+    return;
+  }
+
+  // Archivos estáticos
+  let rel = url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname).replace(/^\/+/, '');
+  if (rel === 'tecnico') rel = 'tecnico.html';
+  const file = path.join(PUBLIC, rel);
+  if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403).end(); return; }
+  fs.readFile(file, (err, data) => {
+    if (err) { res.writeHead(404).end('No encontrado'); return; }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.end(data);
+  });
+});
+
+server.listen(WEB_PORT, () => {
+  const ips = [];
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const i of list || []) if (i.family === 'IPv4' && !i.internal) ips.push(i.address);
+  }
+  console.log('\nMonitores XR18 en marcha.');
+  console.log('  Músicos:  ' + ips.map((ip) => `http://${ip}:${WEB_PORT}`).join('  '));
+  console.log('  Técnico:  ' + (PIN ? ips.map((ip) => `http://${ip}:${WEB_PORT}/tecnico`).join('  ') : 'desactivado (pon un "pinTecnico" en config.json)'));
+  if (PIN === '1234') console.log('  ⚠  Cambia el PIN por defecto (1234) en config.json.');
+  console.log(mixerIp ? `\nBuscando la mezcladora en ${mixerIp}…` : '\nBuscando la mezcladora en la red (autodescubrimiento)…');
+});

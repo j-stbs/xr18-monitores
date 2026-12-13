@@ -1,0 +1,163 @@
+'use strict';
+// Simulador de una XR18 para probar sin la consola.
+// Uso: npm run simulador   (y en otra terminal: XR_IP=127.0.0.1 npm start)
+
+const dgram = require('dgram');
+const { oscMessage, parseOsc } = require('./osc');
+const sock = dgram.createSocket('udp4');
+
+const s = {}; // dirección -> { type, value }
+const put = (a, type, value) => (s[a] = { type, value });
+const pad2 = (n) => String(n).padStart(2, '0');
+
+const names = ['Bombo', 'Caja', 'Hi-Hat', 'Tom 1', 'Tom 2', 'Over L', 'Over R', 'Bajo', 'Guitarra 1', 'Guitarra 2', 'Teclado L', 'Teclado R', 'Voz', 'Coro 1', 'Coro 2', 'Acústica'];
+const colors = [1, 1, 1, 1, 1, 1, 1, 4, 3, 3, 5, 5, 2, 6, 6, 3];
+names.forEach((n, i) => {
+  const c = '/ch/' + pad2(i + 1);
+  put(c + '/config/name', 's', n); put(c + '/config/color', 'i', colors[i]); put(c + '/mix/on', 'i', 1);
+  put(c + '/mix/fader', 'f', 0.7); put(c + '/mix/pan', 'f', 0.5); put(c + '/mix/lr', 'i', 1);
+  for (let b = 1; b <= 10; b++) put(`${c}/mix/${pad2(b)}/level`, 'f', b <= 6 ? 0.6 : 0.3);
+  put(`/headamp/${pad2(i + 1)}/gain`, 'f', 0.45); put(`/headamp/${pad2(i + 1)}/phantom`, 'i', i >= 12 ? 1 : 0);
+  put(c + '/eq/on', 'i', 1);
+  [[1, 0.1, 0.5], [2, 0.35, 0.4], [2, 0.62, 0.6], [4, 0.85, 0.55]].forEach(([t, f, g], k) => {
+    put(`${c}/eq/${k + 1}/type`, 'i', t); put(`${c}/eq/${k + 1}/f`, 'f', f); put(`${c}/eq/${k + 1}/g`, 'f', g); put(`${c}/eq/${k + 1}/q`, 'f', 0.45);
+  });
+  put(c + '/dyn/on', 'i', i >= 12 ? 1 : 0); put(c + '/dyn/thr', 'f', 0.6); put(c + '/dyn/ratio', 'i', 6);
+  put(c + '/gate/on', 'i', i < 5 ? 1 : 0); put(c + '/gate/thr', 'f', 0.4); put(c + '/gate/mode', 'i', 3);
+  put(c + '/preamp/hpon', 'i', i >= 7 ? 1 : 0); put(c + '/preamp/hpf', 'f', 0.4);
+});
+put('/ch/16/mix/on', 'i', 0); // "Acústica" no se usa esta noche
+for (const r of ['aux', '1', '2', '3', '4']) {
+  put(`/rtn/${r}/config/name`, 's', r === 'aux' ? 'Pistas' : ['Reverb', 'Delay', 'Chorus', 'Plate'][r - 1]);
+  put(`/rtn/${r}/config/color`, 'i', 6); put(`/rtn/${r}/mix/on`, 'i', 1); put(`/rtn/${r}/mix/fader`, 'f', 0.6);
+  for (let b = 1; b <= 6; b++) put(`/rtn/${r}/mix/0${b}/level`, 'f', 0.4);
+}
+['Batería', 'Bajo', 'Guitarra', 'Teclados', 'Voz', 'Coros'].forEach((n, i) => {
+  put(`/bus/${i + 1}/config/name`, 's', n); put(`/bus/${i + 1}/config/color`, 'i', [1, 4, 3, 5, 2, 6][i]);
+  put(`/bus/${i + 1}/mix/fader`, 'f', 0.75); put(`/bus/${i + 1}/mix/on`, 'i', 1);
+});
+['Reverb', 'Delay', 'Chorus', 'Plate'].forEach((n, i) => { put(`/fxsend/${i + 1}/config/name`, 's', n); put(`/fxsend/${i + 1}/mix/fader`, 'f', 0.7); });
+put('/lr/mix/fader', 'f', 0.75); put('/lr/mix/on', 'i', 1);
+// EQ de 6 bandas del Main LR y de los buses: low shelf, 4 paramétricos y high shelf, todo a 0 dB.
+for (const b of ['/lr', '/bus/1', '/bus/2', '/bus/3', '/bus/4', '/bus/5', '/bus/6']) {
+  put(b + '/eq/on', 'i', 1);
+  [1, 2, 2, 2, 2, 4].forEach((t, k) => {
+    put(`${b}/eq/${k + 1}/type`, 'i', t); put(`${b}/eq/${k + 1}/f`, 'f', [0.2, 0.35, 0.5, 0.62, 0.75, 0.88][k]);
+    put(`${b}/eq/${k + 1}/g`, 'f', 0.5); put(`${b}/eq/${k + 1}/q`, 'f', 0.45);
+  });
+}
+// DCA y grupos de mute
+['Batería', 'Voces', 'Instrum.', ''].forEach((n, i) => {
+  put(`/dca/${i + 1}/config/name`, 's', n); put(`/dca/${i + 1}/config/color`, 'i', [1, 2, 3, 0][i]);
+  put(`/dca/${i + 1}/on`, 'i', 1); put(`/dca/${i + 1}/fader`, 'f', 0.75); put(`/config/mute/${i + 1}`, 'i', 0);
+});
+names.forEach((_, i) => {
+  const dca = i < 7 ? 1 : i >= 12 && i <= 14 ? 2 : i < 12 ? 4 : 0;
+  put(`/ch/${pad2(i + 1)}/grp/dca`, 'i', dca); put(`/ch/${pad2(i + 1)}/grp/mute`, 'i', i >= 12 && i <= 14 ? 1 : 0);
+});
+put('/config/buslink/1-2', 'i', 1); put('/config/buslink/3-4', 'i', 0); put('/config/buslink/5-6', 'i', 0);
+const pans = [0.5, 0.5, 0.35, 0.7, 0.3, 0.15, 0.85, 0.5, 0.2, 0.8, 0.1, 0.9, 0.5, 0.35, 0.65, 0.6];
+names.forEach((_, i) => { for (const b of [1, 3, 5]) put(`/ch/${pad2(i + 1)}/mix/0${b}/pan`, 'f', pans[i]); });
+
+// Valor por defecto para direcciones que no estén en la tabla (la consola real responde a todas).
+function guess(a) {
+  if (a.endsWith('/name')) return { type: 's', value: '' };
+  if (/\/(on|color|mode|type|ratio|phantom|invert|hpon|lr|auto|\d\d)$/.test(a) && !a.endsWith('/level')) return { type: 'i', value: 0 };
+  return { type: 'f', value: 0.5 };
+}
+
+const remotes = new Map(); // "ip:port" -> último /xremote
+const meterSubs = new Map(); // "ip:port|/meters/N" -> hora
+
+sock.on('message', (buf, r) => {
+  const msg = parseOsc(buf);
+  if (!msg) return;
+  const key = `${r.address}:${r.port}`;
+  const reply = (m) => sock.send(m, r.port, r.address);
+  const a = msg.address;
+  if (a === '/xinfo') return reply(oscMessage('/xinfo', ['127.0.0.1', 'XR18-SIM', 'XR18', '1.18'].map((v) => ({ type: 's', value: v }))));
+  if (a === '/xremote') { remotes.set(key, Date.now()); return; }
+  if (a === '/meters') { meterSubs.set(`${key}|${msg.args[0]?.value}`, Date.now()); return; }
+  if (!msg.args.length) { const v = s[a] || guess(a); return reply(oscMessage(a, [v])); }
+  s[a] = { type: msg.args[0].type, value: msg.args[0].value };
+  console.log('SET', a, msg.args[0].value);
+});
+
+// Medidores: /meters/1 (40 valores) y /meters/4 (RTA, 100 bandas), en 1/256 dB, little-endian.
+function blob(values) {
+  const b = Buffer.alloc(4 + values.length * 2);
+  b.writeInt32LE(values.length, 0);
+  values.forEach((v, i) => b.writeInt16LE(Math.round(Math.max(-128, Math.min(0, v)) * 256), 4 + i * 2));
+  return b;
+}
+// Acoples por salida: al subir el fader de una salida por encima de cierto punto, esa salida "pita"
+// hasta que su propia EQ tiene una muesca suficientemente honda cerca. El RTA solo lo ve si está
+// analizando esa salida (/-stat/rta/source: 21-26 = Bus 1-6, 31 = Main LR).
+const ACOPLES = [
+  { out: '/lr', rta: 31, f: 2873, umbral: 0.8, hace: 9 },  // necesita una muesca de al menos 9 dB
+  { out: '/lr', rta: 31, f: 1187, umbral: 0.85, hace: 6 },
+  { out: '/bus/5', rta: 25, f: 631, umbral: 0.8, hace: 6 },  // cuña de la voz
+  { out: '/bus/3', rta: 23, f: 3548, umbral: 0.85, hace: 6 },
+];
+function muescaEn(b, f, hace) {
+  return s[b + '/eq/on']?.value && [1, 2, 3, 4, 5, 6].some((n) => {
+    const t = s[`${b}/eq/${n}/type`]?.value, g = (s[`${b}/eq/${n}/g`]?.value ?? 0.5) * 30 - 15;
+    const fb = 20 * Math.pow(1000, s[`${b}/eq/${n}/f`]?.value ?? 0.5);
+    return (t === 2 || t === 3) && g <= -hace + 0.1 && Math.abs(Math.log2(fb / f)) < 0.06;
+  });
+}
+let t = 0;
+setInterval(() => {
+  t += 0.05;
+  const m1 = [];
+  for (let i = 0; i < 40; i++) {
+    const on = s[`/ch/${pad2(i + 1)}/mix/on`]?.value !== 0;
+    const muted = i < 16 && [1, 2, 3, 4].some((g) => s[`/config/mute/${g}`]?.value && (s[`/ch/${pad2(i + 1)}/grp/mute`]?.value & (1 << (g - 1))));
+    // La caja (canal 2) satura de vez en cuando si su ganancia está alta: para probar el aviso de saturación.
+    const golpe = i === 1 && (s['/headamp/02/gain']?.value ?? 0) > 0.4 && Math.sin(t * 0.7) > 0.93 ? 30 : 0;
+    m1.push(i < 16 && (!on || muted) ? -128 : -30 + 18 * Math.sin(t * (1 + i * 0.13) + i) + Math.random() * 6 - (i >= 26 ? 4 : 0) + golpe);
+  }
+  // RTA: espectro tipo voz (barro en 350 Hz y resonancia en 2.5 kHz) que respira con el tiempo.
+  const rta = [];
+  const env = 6 * Math.sin(t * 1.3) + 3 * Math.sin(t * 3.1);
+  for (let i = 0; i < 100; i++) {
+    const f = 20 * Math.pow(1000, i / 99), o = Math.log2(f / 500);
+    const voz = -32 - 5 * Math.abs(o) - (f < 110 ? 18 * Math.log2(110 / f) : 0)
+      + 4 * Math.exp(-((Math.log2(f / 350)) ** 2) / 0.18) + 9 * Math.exp(-((Math.log2(f / 2500)) ** 2) / (2 * 0.07 ** 2));
+    rta.push(voz + env + Math.random() * 3);
+  }
+  // Acoples de la salida que está analizando el RTA (ver ACOPLES).
+  const fuente = s['/-stat/rta/source']?.value;
+  for (const a of ACOPLES) {
+    const vivo = (s[a.out + '/mix/fader']?.value ?? 0) > a.umbral && !muescaEn(a.out, a.f, a.hace);
+    if (!vivo) { a.desde = 0; continue; }
+    a.desde ||= t;
+    if (fuente !== a.rta) continue;
+    const nivel = Math.min(-6, -40 + (t - a.desde) * 25);
+    for (let i = 0; i < 100; i++) {
+      const fi = 20 * Math.pow(1000, i / 99), d = Math.log2(fi / a.f);
+      const v = nivel - 60 * d * d / 0.01 * 0.1; // ~ -6 dB a 1/10 de octava (una banda del RTA)
+      if (v > rta[i]) rta[i] = 10 * Math.log10(Math.pow(10, rta[i] / 10) + Math.pow(10, v / 10));
+    }
+  }
+  const now = Date.now();
+  for (const [k, ts] of meterSubs) {
+    if (now - ts > 10000) { meterSubs.delete(k); continue; }
+    const [addr, which] = k.split('|');
+    const [ip, port] = addr.split(':');
+    if (which === '/meters/1') sock.send(oscMessage('/meters/1', [{ type: 'b', value: blob(m1) }]), +port, ip);
+    if (which === '/meters/4') sock.send(oscMessage('/meters/4', [{ type: 'b', value: blob(rta) }]), +port, ip);
+  }
+}, 50);
+
+// Simula que alguien mueve algo desde la MIX-APP: los clientes /xremote reciben el cambio.
+setInterval(() => {
+  s['/ch/13/mix/01/level'] = { type: 'f', value: Math.round(Math.random() * 100) / 100 };
+  for (const [k, ts] of remotes) {
+    if (Date.now() - ts > 10000) { remotes.delete(k); continue; }
+    const [ip, port] = k.split(':');
+    sock.send(oscMessage('/ch/13/mix/01/level', [s['/ch/13/mix/01/level']]), +port, ip);
+  }
+}, 5000);
+
+sock.bind(10024, () => console.log('Simulador XR18 escuchando en UDP 10024'));
