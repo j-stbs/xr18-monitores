@@ -8,6 +8,20 @@ Web para la Behringer XR18 con dos modos:
 
 El servidor cuenta como **un solo cliente** para la consola, se conecte quien se conecte.
 
+**Manual de uso con video de introducción:** https://j-stbs.github.io/xr18-monitores-manual/
+
+## Uso rápido
+
+| Quién | Qué hace |
+|---|---|
+| **Quien instala** (una vez) | Descarga `XR18Web-Windows-….zip` de *Releases*, lo descomprime y ejecuta **Instalar.cmd**. Pregunta PIN, nombre en la red y token de GitHub. |
+| **El día del servicio** | Enciende la XR18 y el PC. El servidor arranca solo. En la vista del servidor (acceso del escritorio), *Consola* debe decir **Conectada**. |
+| **Músicos** | Se conectan a la Wi-Fi de la consola y abren `mezcla.local/` (o la IP, o el QR). Eligen su mezcla y **arrastran** los faders. ★ fija sus canales arriba. |
+| **Técnico** | `mezcla.local/tecnico` + PIN. Capas LR / Mezclas / FX, páginas de canales y editor de canal (toca el nombre). En *Herramientas*: mensajes, dispositivos, ganancia, historial, escenas y grupos. También **Acoples**. |
+| **Actualizar** | Cuando aparece «Nueva versión disponible en GitHub», pulsa *Actualizar ahora* fuera del servicio. Si la versión nueva falla, vuelve sola a la anterior. |
+
+El resto de este README es la referencia técnica.
+
 ## Puesta en marcha
 
 1. El ordenador con Node.js tiene que estar en la misma red que la XR18. Lo ideal es un router dedicado
@@ -199,6 +213,17 @@ estrecha de la XR18) en la **EQ de 6 bandas de esa salida**. Un par de mezclas e
 | `githubToken` | Opcional, solo para un repositorio privado |
 | `rtaSalidas` | Solo si el RTA usa otros números para las salidas (ver Detector de acoples) |
 | `rtaFuente`, `rtaDesplazamiento` | Solo si el diagnóstico indica que el RTA usa otra dirección |
+
+## Manual y video (GitHub Pages)
+
+- El manual está en `docs/index.html`, con capturas en `docs/img/`. El video se genera a partir de `docs/video/index.html`, una animación de 1920×1080
+  dirigida por el tiempo. Para verla, abre ese archivo en el navegador; `?t=40` empieza en el segundo 40.
+- Regenerar el video: `node herramientas/grabar-video.mjs` (macOS + Google Chrome; codifica con AVFoundation, sin ffmpeg).
+  Con instantes (`node herramientas/grabar-video.mjs 3 20 47`) solo saca fotogramas PNG en `dist/video-revision/` para revisar.
+- Este repositorio es privado y el plan gratuito de GitHub no publica Pages desde repositorios privados. Por eso el manual
+  se publica en el repositorio público `j-stbs/xr18-monitores-manual` con `sh herramientas/publicar-manual.sh`.
+  Ese repositorio solo contiene `docs/`.
+- `docs/` está marcado `export-ignore`: no viaja en los ZIP de las versiones ni en las actualizaciones.
 
 ## Diagnóstico con la consola real
 
