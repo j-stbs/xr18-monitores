@@ -6,6 +6,9 @@ escenas/
 # Capturas de pantalla generadas (se regeneran con el simulador)
 capturas/
 
+# Informes de herramientas/probar-consola.js (incluyen una copia de la consola)
+informes/
+
 # Paquete para Windows generado por herramientas/empaquetar-windows.js
 dist/
 

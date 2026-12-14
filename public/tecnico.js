@@ -191,7 +191,8 @@
     const sel = el('select');
     options.forEach((t, i) => { const o = el('option', '', t); o.value = i; sel.append(o); });
     sel.onchange = () => XR.send(addr, Number(sel.value));
-    XR.watch(addr, () => { sel.value = S.state[addr] ?? 0; });
+    // Si el valor aún no ha llegado de la consola, en blanco (antes mostraba la primera opción).
+    XR.watch(addr, () => { if (S.state[addr] === undefined) sel.selectedIndex = -1; else sel.value = S.state[addr]; });
     row.append(el('span', '', label), sel);
     return row;
   }
@@ -374,6 +375,27 @@
   // ---------------------------------------------------------------- Panel de canal
   let current = null, currentTab = 'eq', redraw = null, rtaTimer = null, asisPaint = null;
   const asisSel = {};
+  const asisEq = {}; // canal -> EQ (1 o 2) en la que aplicar la propuesta
+  // Claridad de la sala por octava (diferencia entre la voz y lo que queda entre palabras) y reverberación aproximada.
+  function salaVista(R) {
+    const box = el('div', 'sala');
+    if (!R.fiable) { box.append(el('div', 'sala-t', 'Sala: no se pudo medir'), el('p', 'note', 'Hacen falta pausas claras entre frases: que hable con normalidad, sin música de fondo, y vuelve a escuchar. Si aun así no se puede, el analizador de la consola está suavizando las caídas.')); return box; }
+    const txt = { seca: 'Sala seca', media: 'Sala con algo de reverberación', reverberante: 'Sala muy reverberante' }[R.estado];
+    box.append(el('div', 'sala-t', `${txt}${R.rt ? ` · reverberación ~${R.rt} s` : ''}`));
+    const fila = el('div', 'sala-b');
+    for (const b of R.bandas) {
+      const col = el('div', 'sala-c');
+      col.title = `${b.f >= 1000 ? b.f / 1000 + ' kHz' : b.f + ' Hz'}: claridad ${b.claridad} dB${b.rt && R.fiable ? `, reverberación ~${b.rt} s` : ''}`;
+      const barra = el('i');
+      barra.style.height = Math.round(clamp(b.claridad / 35) * 100) + '%';
+      barra.style.background = b.claridad < 12 ? 'var(--mute)' : b.claridad < 20 ? 'var(--solo)' : 'var(--ok)';
+      col.append(el('span', 'sala-v', String(Math.round(b.claridad))), el('div', 'sala-bar'), el('span', 'sala-f', b.f >= 1000 ? b.f / 1000 + 'k' : String(b.f)));
+      col.children[1].append(barra);
+      fila.append(col);
+    }
+    box.append(fila, el('p', 'note', 'Claridad (dB) por banda: cuánto destaca la voz sobre lo que queda entre palabras (sala, PA, ruido). Más alto, más inteligible.'));
+    return box;
+  }
   XR.on('asistente', () => asisPaint?.());
   XR.on('deshacer', () => asisPaint?.());
 
@@ -393,7 +415,7 @@
   }
   function nameInput(base, fallback) {
     const inp = el('input');
-    inp.type = 'text'; inp.maxLength = 12; inp.value = S.state[base + '/config/name'] || ''; inp.placeholder = fallback;
+    inp.type = 'text'; inp.maxLength = 16; inp.value = S.state[base + '/config/name'] || ''; inp.placeholder = fallback;
     inp.title = 'Nombre (máx. 12 caracteres). Se guarda en la consola.';
     inp.onchange = () => XR.send(base + '/config/name', inp.value.trim());
     inp.onkeydown = (e) => { if (e.key === 'Enter') inp.blur(); };
@@ -641,10 +663,10 @@
       const perfil = el('select');
       [['voz', 'Voz cantada'], ['coros', 'Coros'], ['habla', 'Voz hablada']].forEach(([v, t]) => perfil.append(new Option(t, v)));
       perfil.value = localStorage.getItem('asis-perfil') || 'voz';
-      perfil.onchange = () => localStorage.setItem('asis-perfil', perfil.value);
       const dur = el('select');
       [6, 8, 12].forEach((v) => dur.append(new Option(v + ' s', v)));
-      dur.value = '8';
+      dur.value = perfil.value === 'habla' ? '12' : '8'; // la voz hablada necesita pausas para medir la sala
+      perfil.onchange = () => { localStorage.setItem('asis-perfil', perfil.value); dur.value = perfil.value === 'habla' ? '12' : '8'; };
       const go = el('button', 'primary', 'Escuchar');
       go.type = 'button';
       const bar = el('div', 'asbar'), barIn = el('i');
@@ -656,13 +678,36 @@
       const undo = el('button', '', 'Deshacer');
       apply.type = undo.type = 'button';
       const sel = (asisSel[ch] ||= new Set());
+      // EQ 1 / EQ 2: dónde va la curva propuesta (bandas y paso alto). Si no es la activa, se activa al aplicar.
+      const eqsDe = () => S.eqSlots[ch] || { activo: 1, nombres: ['', ''], slots: [null, null] };
+      const destino = () => asisEq[ch] || eqsDe().activo;
+      const eqSeg = el('div', 'seg sm');
+      const eqNota = el('p', 'note');
+      const eqFila = el('label', 'sel-row');
+      eqFila.append(el('span', '', 'Aplicar en'), eqSeg);
+      const paintEqSeg = () => {
+        const e = eqsDe(), d = destino();
+        eqSeg.innerHTML = '';
+        for (const n of [1, 2]) {
+          const bt = el('button', d === n ? 'sel' : '', 'EQ ' + n);
+          bt.type = 'button';
+          bt.title = n === e.activo ? 'La EQ que está sonando ahora' : 'Se activará al aplicar';
+          if (e.nombres[n - 1]) bt.append(el('small', '', e.nombres[n - 1]));
+          bt.onclick = () => { asisEq[ch] = n; paintEqSeg(); redraw?.(); };
+          eqSeg.append(bt);
+        }
+        eqNota.textContent = d === e.activo ? `Ahora suena la EQ ${e.activo}.` : `Ahora suena la EQ ${e.activo}: al aplicar se cambia a la EQ ${d} (la ${e.activo} queda guardada).`;
+        eqNota.textContent += ' La EQ y el paso alto van a esa EQ; compresor y expansor son del canal (los mismos para EQ 1 y EQ 2).';
+        apply.textContent = 'Aplicar en EQ ' + d;
+      };
 
-      const keyOf = (c) => { const m = c.addr.match(/\/eq\/(\d)\//); return m ? 'eq' + m[1] : /\/preamp\/hp/.test(c.addr) ? 'hpf' : c.oculto && /\/dyn\//.test(c.addr) ? 'dyn-extra' : c.addr; };
+      const keyOf = (c) => { const m = c.addr.match(/\/eq\/(\d)\//); return m ? 'eq' + m[1] : /\/preamp\/hp/.test(c.addr) ? 'hpf' : /\/gate\//.test(c.addr) ? 'gate' : c.oculto && /\/dyn\//.test(c.addr) ? 'dyn-extra' : c.addr; };
       const selected = (r) => r.cambios.filter((c) => sel.has(keyOf(c)) || (keyOf(c) === 'dyn-extra' && r.cambios.some((d) => /\/dyn\//.test(d.addr) && sel.has(keyOf(d)))));
       const propuesta = () => {
         const r = S.asistente[ch];
         if (!r || r.estado !== 'listo') return null;
-        const st = { ...S.state };
+        const e = eqsDe(), d = destino();
+        const st = { ...S.state, ...(d !== e.activo && e.slots?.[d - 1] || {}) }; // la curva de la EQ de destino
         for (const c of selected(r)) st[c.addr] = c.value;
         return st;
       };
@@ -677,12 +722,13 @@
           : r?.estado === 'listo' ? `Propuesta para ${r.perfil}. Revisa, desmarca lo que no quieras y aplica.` : 'Pulsa Escuchar mientras suena el canal. El servidor analiza el espectro y la dinámica y propone un punto de partida.';
         status.classList.toggle('err', r?.estado === 'error');
         undo.hidden = !S.deshacer[ch];
-        if (r?.estado !== 'listo') { list.innerHTML = ''; apply.hidden = true; shown = null; return; }
-        apply.hidden = false;
+        if (r?.estado !== 'listo') { list.innerHTML = ''; apply.hidden = eqFila.hidden = eqNota.hidden = true; shown = null; return; }
+        apply.hidden = eqFila.hidden = eqNota.hidden = false;
         if (shown === r) return;
         shown = r;
-        if (!sel.size) r.cambios.forEach((c) => sel.add(keyOf(c)));
+        if (!sel.size) r.cambios.forEach((c) => { if (c.marcado !== false) sel.add(keyOf(c)); });
         list.innerHTML = '';
+        if (r.sala) list.append(salaVista(r.sala));
         if (r.notas?.length) { const ul = el('ul', 'notas'); r.notas.forEach((n) => ul.append(el('li', '', n))); list.append(ul); }
         const groups = new Map();
         for (const c of r.cambios) {
@@ -708,14 +754,15 @@
         }
       };
       go.onclick = () => { delete S.asistente[ch]; sel.clear(); XR.post('api/asistente', { canal: ch, perfil: perfil.value, segundos: Number(dur.value) }); asisPaint(); };
-      apply.onclick = () => { const r = S.asistente[ch]; if (r) XR.post('api/aplicar', { canal: ch, cambios: selected(r).map(({ addr, value }) => ({ addr, value })) }); };
+      apply.onclick = () => { const r = S.asistente[ch]; if (r) XR.post('api/aplicar', { canal: ch, eq: destino(), cambios: selected(r).map(({ addr, value }) => ({ addr, value })) }); delete asisEq[ch]; };
       undo.onclick = () => XR.post('api/deshacer', { canal: ch });
       const labeled = (t, c) => { const l = el('label', 'sel-row'); l.append(el('span', '', t), c); return l; };
       body.append(
         el('div', 'two'),
       );
       const left = el('div', 'prms'), right = el('div', 'prms');
-      left.append(labeled('Perfil', perfil), labeled('Duración', dur), rowOf(go), bar, status, list, rowOf(apply, undo));
+      left.append(labeled('Perfil', perfil), labeled('Duración', dur), rowOf(go), bar, status, list, eqFila, eqNota, rowOf(apply, undo));
+      paintEqSeg();
       right.append(cv, el('p', 'note', 'Cada color es una banda de la propuesta (el mismo color que en la lista). Línea discontinua: EQ actual; línea naranja: cómo quedaría en total. Detrás, el espectro del canal.'));
       body.firstChild.append(left, right);
       redraw = () => drawEq(cv, b, { propuesta: propuesta(), sinPuntos: true, canal: ch });

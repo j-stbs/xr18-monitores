@@ -159,7 +159,7 @@ window.XR = (() => {
     }
   }, 70);
 
-  // ---------- Arrastre relativo (tocar no cambia nada; hay que deslizar). Rueda del ratón en escritorio.
+  // ---------- Arrastre relativo (tocar no cambia nada; hay que deslizar).
   function bindDrag(target, addr, { axis = 'y', def = 0, pad = 16 } = {}) {
     let start = 0, startF = 0, pid = null;
     target.addEventListener('pointerdown', (e) => {
@@ -175,10 +175,7 @@ window.XR = (() => {
     const end = (e) => { if (e.pointerId !== pid) return; pid = null; target.classList.remove('drag'); dragging.delete(addr); };
     target.addEventListener('pointerup', end);
     target.addEventListener('pointercancel', end);
-    target.addEventListener('wheel', (e) => {
-      e.preventDefault();
-      send(addr, clamp((S.state[addr] ?? def) - Math.sign(e.deltaY) * 0.01));
-    }, { passive: false });
+    // Sin rueda ni gestos del trackpad: al desplazar la página con dos dedos se movían parámetros sin querer.
   }
 
   // ---------- Tira vertical
@@ -488,7 +485,7 @@ window.XR = (() => {
           gEl.append(box);
           mixer.append(gEl);
         }
-        // Barra: ‹  grupos (salta a su página)  1/3  ›
+        // Barra: [‹ 1/3 ›]  grupos (salta a su página). Las flechas juntas, para pasar rápido.
         const prev = el('button', 'nav prev', '‹'), next = el('button', 'nav next', '›');
         prev.title = 'Página anterior'; next.title = 'Página siguiente';
         prev.disabled = p === 0; next.disabled = p === pages.length - 1;
@@ -503,7 +500,9 @@ window.XR = (() => {
           c.onclick = () => go(pages.findIndex((pg) => pg.some((s) => s.g === g)));
           chips.append(c);
         }
-        bar.append(prev, chips, el('span', 'pg', `${p + 1}/${pages.length}`), next);
+        const pager = el('div', 'pager');
+        pager.append(prev, el('span', 'pg', `${p + 1}/${pages.length}`), next);
+        bar.append(pager, chips);
         requestAnimationFrame(() => chips.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
       }
       if (opts.extra) bar.append(opts.extra);

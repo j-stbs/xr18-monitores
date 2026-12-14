@@ -62,7 +62,8 @@ header button.on { background: var(--acc); color: var(--acc-ink); }
 .pagebar .chips::-webkit-scrollbar { display: none; }
 .pagebar .chips button { color: var(--muted); }
 .pagebar .chips button.on { background: color-mix(in srgb, var(--acc) 18%, transparent); color: var(--acc); }
-.pagebar .pg { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+.pagebar .pg { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; min-width: 26px; text-align: center; }
+.pagebar .pager { flex: none; display: flex; align-items: center; gap: 4px; }
 .pagebar .grow { flex: 1; }
 .pagebar .ov { border: 1px solid var(--line); }
 .pagebar .ov.on { background: var(--acc); color: var(--acc-ink); }

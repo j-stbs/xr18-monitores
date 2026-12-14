@@ -55,6 +55,7 @@ names.forEach((_, i) => {
   const dca = i < 7 ? 1 : i >= 12 && i <= 14 ? 2 : i < 12 ? 4 : 0;
   put(`/ch/${pad2(i + 1)}/grp/dca`, 'i', dca); put(`/ch/${pad2(i + 1)}/grp/mute`, 'i', i >= 12 && i <= 14 ? 1 : 0);
 });
+put('/-stat/rta/source', 'i', 0);
 put('/config/buslink/1-2', 'i', 1); put('/config/buslink/3-4', 'i', 0); put('/config/buslink/5-6', 'i', 0);
 const pans = [0.5, 0.5, 0.35, 0.7, 0.3, 0.15, 0.85, 0.5, 0.2, 0.8, 0.1, 0.9, 0.5, 0.35, 0.65, 0.6];
 names.forEach((_, i) => { for (const b of [1, 3, 5]) put(`/ch/${pad2(i + 1)}/mix/0${b}/pan`, 'f', pans[i]); });
@@ -66,10 +67,26 @@ function guess(a) {
   return { type: 'f', value: 0.5 };
 }
 
+const SOLO_MUSICA = process.env.SIM_SOLO_MUSICA === '1';
+
+// Ley de fader de la X Air (0..1 -> dB).
+const dbFader = (f) => (f >= 0.5 ? f * 40 - 30 : f >= 0.25 ? f * 80 - 50 : f >= 0.0625 ? f * 160 - 70 : f > 0 ? f * 480 - 90 : -200);
+
 const remotes = new Map(); // "ip:port" -> último /xremote
 const meterSubs = new Map(); // "ip:port|/meters/N" -> hora
 
+// Como la XR18 real por WiFi: un búfer pequeño que procesa ~250 mensajes/s; lo que llega con el búfer
+// lleno se pierde (a ~650/s se perdían 2 de cada 3 respuestas). SIM_SIN_LIMITE=1 lo desactiva.
+const LIMITE = process.env.SIM_SIN_LIMITE !== '1';
+let enEspera = 0, libre = Date.now(), perdidos = 0;
 sock.on('message', (buf, r) => {
+  if (!LIMITE) return procesar(buf, r);
+  if (enEspera >= 10) { perdidos++; if (process.env.SIM_TRAZA) console.log('PERDIDO', parseOsc(buf)?.address, r.port); return; }
+  enEspera++;
+  libre = Math.max(Date.now(), libre) + 4; // cada mensaje tarda 4 ms en procesarse
+  setTimeout(() => { enEspera--; procesar(buf, r); }, libre - Date.now());
+});
+function procesar(buf, r) {
   const msg = parseOsc(buf);
   if (!msg) return;
   const key = `${r.address}:${r.port}`;
@@ -81,7 +98,12 @@ sock.on('message', (buf, r) => {
   if (!msg.args.length) { const v = s[a] || guess(a); return reply(oscMessage(a, [v])); }
   s[a] = { type: msg.args[0].type, value: msg.args[0].value };
   console.log('SET', a, msg.args[0].value);
-});
+  for (const [k, ts] of remotes) {
+    if (k === key || Date.now() - ts > 10000) continue;
+    const [ip, port] = k.split(':');
+    sock.send(oscMessage(a, [s[a]]), +port, ip);
+  }
+}
 
 // Medidores: /meters/1 (40 valores) y /meters/4 (RTA, 100 bandas), en 1/256 dB, little-endian.
 function blob(values) {
@@ -115,7 +137,25 @@ setInterval(() => {
     const muted = i < 16 && [1, 2, 3, 4].some((g) => s[`/config/mute/${g}`]?.value && (s[`/ch/${pad2(i + 1)}/grp/mute`]?.value & (1 << (g - 1))));
     // La caja (canal 2) satura de vez en cuando si su ganancia está alta: para probar el aviso de saturación.
     const golpe = i === 1 && (s['/headamp/02/gain']?.value ?? 0) > 0.4 && Math.sin(t * 0.7) > 0.93 ? 30 : 0;
-    m1.push(i < 16 && (!on || muted) ? -128 : -30 + 18 * Math.sin(t * (1 + i * 0.13) + i) + Math.random() * 6 - (i >= 26 ? 4 : 0) + golpe);
+    const gan = i < 16 ? ((s[`/headamp/${pad2(i + 1)}/gain`]?.value ?? 0.45) - 0.45) * 72 : 0; // post-ganancia, pre-fader
+    let v = -30 + 18 * Math.sin(t * (1 + i * 0.13) + i) + Math.random() * 6 - (i >= 26 ? 4 : 0) + golpe;
+    // SIM_SOLO_MUSICA=1: como en la preparación de herramientas/probar-consola.js, solo suena música en estéreo
+    // por los canales 11 y 12; el resto, ruido de fondo.
+    if (SOLO_MUSICA && i < 18) v = i === 10 || i === 11 ? -18 + 4 * Math.sin(t * 1.7) + Math.random() : -95 + Math.random() * 3;
+    m1.push(i < 16 && (!on || muted) ? -128 : v + gan);
+  }
+  // Buses 1-6 (índices 26-31): suma de los envíos de los canales, después del fader del bus.
+  const pot = (db) => Math.pow(10, db / 10);
+  for (let b = 1; b <= 6; b++) {
+    let p = 0;
+    for (let i = 0; i < 16; i++) if (m1[i] > -120) p += pot(m1[i] + dbFader(s[`/ch/${pad2(i + 1)}/mix/${pad2(b)}/level`]?.value ?? 0));
+    const v = 10 * Math.log10(p + 1e-13) - 12 + dbFader(s[`/bus/${b}/mix/fader`]?.value ?? 0.75);
+    m1[25 + b] = s[`/bus/${b}/mix/on`]?.value === 0 ? -128 : Math.max(-128, v);
+  }
+  {
+    let p = 0;
+    for (let i = 0; i < 16; i++) if (m1[i] > -120 && s[`/ch/${pad2(i + 1)}/mix/lr`]?.value !== 0) p += pot(m1[i] + dbFader(s[`/ch/${pad2(i + 1)}/mix/fader`]?.value ?? 0));
+    m1[36] = m1[37] = Math.max(-128, 10 * Math.log10(p + 1e-13) - 12 + dbFader(s['/lr/mix/fader']?.value ?? 0.75));
   }
   // RTA: espectro tipo voz (barro en 350 Hz y resonancia en 2.5 kHz) que respira con el tiempo.
   const rta = [];
@@ -126,8 +166,10 @@ setInterval(() => {
       + 4 * Math.exp(-((Math.log2(f / 350)) ** 2) / 0.18) + 9 * Math.exp(-((Math.log2(f / 2500)) ** 2) / (2 * 0.07 ** 2));
     rta.push(voz + env + Math.random() * 3);
   }
-  // Acoples de la salida que está analizando el RTA (ver ACOPLES).
   const fuente = s['/-stat/rta/source']?.value;
+  const nivelFuente = fuente >= 0 && fuente <= 15 ? m1[fuente] : fuente === 16 ? m1[16] : fuente >= 21 && fuente <= 26 ? m1[fuente + 5] : fuente === 31 ? m1[36] : -128;
+  { const tot = 10 * Math.log10(rta.reduce((a, v) => a + Math.pow(10, v / 10), 0)); const d = nivelFuente - 5 - tot; for (let i = 0; i < 100; i++) rta[i] = Math.max(-128, rta[i] + d); }
+  // Acoples de la salida que está analizando el RTA (ver ACOPLES).
   for (const a of ACOPLES) {
     const vivo = (s[a.out + '/mix/fader']?.value ?? 0) > a.umbral && !muescaEn(a.out, a.f, a.hace);
     if (!vivo) { a.desde = 0; continue; }
@@ -152,6 +194,7 @@ setInterval(() => {
 
 // Simula que alguien mueve algo desde la MIX-APP: los clientes /xremote reciben el cambio.
 setInterval(() => {
+  if (SOLO_MUSICA) return;
   s['/ch/13/mix/01/level'] = { type: 'f', value: Math.round(Math.random() * 100) / 100 };
   for (const [k, ts] of remotes) {
     if (Date.now() - ts > 10000) { remotes.delete(k); continue; }

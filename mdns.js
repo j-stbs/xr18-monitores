@@ -62,7 +62,7 @@ function respuesta(nombre, ip, id = 0, pregunta = null) {
 // Arranca el respondedor. Devuelve { estado(): { activo, nombre, error } , parar() }.
 function iniciar(nombreCorto, log = console.log, { puerto = PUERTO } = {}) { // otro puerto solo para pruebas
   const nombre = `${nombreCorto}.local`.toLowerCase();
-  const st = { activo: false, nombre, error: '' };
+  const st = { activo: false, nombre, error: '', respuestas: 0, ultimaDe: '' };
   const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
   const unidas = new Set();
   let cola = Promise.resolve();
@@ -111,6 +111,7 @@ function iniciar(nombreCorto, log = console.log, { puerto = PUERTO } = {}) { // 
     if (!pide) return;
     const iface = interfaces().find((i) => mismaRed(i.ip, rinfo.address, i.mask)) || interfaces()[0];
     if (!iface) return;
+    st.respuestas++; st.ultimaDe = rinfo.address;
     if (rinfo.port !== PUERTO) enviar(respuesta(nombre, iface.ip, buf.readUInt16BE(0), true), iface.ip, rinfo.address, rinfo.port); // consulta "clásica"
     else enviar(respuesta(nombre, iface.ip), iface.ip);
   });

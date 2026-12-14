@@ -75,6 +75,9 @@ const X = {
   release: (ms) => clamp(Math.log(ms / 5) / Math.log(800), 0, 1),
   knee: (k) => clamp(k / 5, 0, 1),
   mgain: (db) => clamp(db / 24, 0, 1),
+  gthr: (db) => clamp((db + 80) / 80, 0, 1),
+  range: (db) => clamp((db - 3) / 57, 0, 1),
+  hold: (ms) => clamp(Math.log(ms / 0.02) / Math.log(2000 / 0.02), 0, 1),
 };
 const RATIOS = [1.1, 1.3, 1.5, 2, 2.5, 3, 4, 5, 7, 10, 20, 100];
 const hz = (v) => (v >= 1000 ? (v / 1000).toFixed(1) + ' kHz' : Math.round(v) + ' Hz');
@@ -98,6 +101,64 @@ function corteResonancia(base, r, state) {
   ];
 }
 
+// ---------------------------------------------------------------- Sala (reverberación vista desde el micrófono)
+// Con el espectro fotograma a fotograma (la XR18 manda ~9 por segundo) se mira, en cada octava:
+//  · claridad: diferencia entre la voz (percentil 90) y lo que queda entre palabras (percentil 10). Donde la
+//    sala (o la PA, o el ruido) rellena las pausas, la claridad baja: es la idea del índice STI.
+//  · caída: lo rápido que baja el nivel al acabar cada sílaba (dB/s). En una sala viva baja despacio:
+//    T ≈ 60 / caída es una reverberación aproximada. Si el analizador suaviza mucho, no se puede medir.
+const OCTAVAS = [125, 250, 500, 1000, 2000, 4000, 8000];
+const pctl = (arr, p) => { const v = [...arr].sort((a, b) => a - b); return v[clamp(Math.floor(v.length * p), 0, v.length - 1)]; };
+const mediana = (arr) => pctl(arr, 0.5);
+function serieBanda(frames, fc) {
+  const a = idxOf(fc / Math.SQRT2), b = Math.min(N - 1, idxOf(fc * Math.SQRT2));
+  return frames.map((f) => { let p = 0; for (let i = a; i <= b; i++) p += Math.pow(10, f[i] / 10); return 10 * Math.log10(p + 1e-12); });
+}
+function pendiente(pts) { // mínimos cuadrados, dB por ms
+  const n = pts.length, mx = pts.reduce((a, p) => a + p[0], 0) / n, my = pts.reduce((a, p) => a + p[1], 0) / n;
+  let sxy = 0, sxx = 0;
+  for (const [x, y] of pts) { sxy += (x - mx) * (y - my); sxx += (x - mx) ** 2; }
+  return sxx ? sxy / sxx : 0;
+}
+// Caídas tras los picos: desde el fotograma siguiente al pico (ya sin el sonido directo), mientras siga bajando.
+function caidas(L, t, piso) {
+  const out = [], alto = pctl(L, 0.7);
+  for (let i = 1; i < L.length - 3; i++) {
+    if (!(L[i] >= L[i - 1] && L[i] > L[i + 1] && L[i] >= alto)) continue;
+    let j = i + 1;
+    const pts = [[t[j], L[j]]];
+    while (j + 1 < L.length && L[j + 1] < L[j] + 0.5 && t[j + 1] - t[i] <= 650 && L[j + 1] > piso + 3) { j++; pts.push([t[j], L[j]]); }
+    if (pts.length >= 2 && pts.at(-1)[0] - pts[0][0] >= 90 && pts[0][1] - pts.at(-1)[1] >= 3) {
+      const s = pendiente(pts);
+      if (s < 0) out.push(-s * 1000);
+    }
+    i = j;
+  }
+  return out;
+}
+function sala(frames, tiempos) {
+  if (!frames?.length || frames.length < 40 || tiempos?.length !== frames.length) return null;
+  const saltos = []; // bajadas de un fotograma al siguiente, en dB/s: dicen lo rápido que puede caer el analizador
+  const bandas = OCTAVAS.map((fc) => {
+    const L = serieBanda(frames, fc);
+    const piso = pctl(L, 0.1), voz = pctl(L, 0.9);
+    const c = caidas(L, tiempos, piso);
+    for (let i = 1; i < L.length; i++) if (L[i] < L[i - 1] && tiempos[i] > tiempos[i - 1]) saltos.push((L[i - 1] - L[i]) / (tiempos[i] - tiempos[i - 1]) * 1000);
+    const caida = c.length >= 3 ? mediana(c) : null;
+    return { f: fc, claridad: round(voz - piso), caida: caida && Math.round(caida), rt: caida ? clamp(round(60 / caida, 0.1), 0.2, 4) : null };
+  });
+  // Si ni las bajadas más rápidas pasan de 60 dB/s, el analizador está suavizando: no se puede medir la sala.
+  const fiable = saltos.length >= 20 && pctl(saltos, 0.95) >= 60;
+  const de = (fs, k) => { const v = bandas.filter((b) => fs.includes(b.f) && b[k] != null).map((b) => b[k]); return v.length ? v.reduce((a, x) => a + x, 0) / v.length : null; };
+  const claridad = de([500, 1000, 2000], 'claridad');
+  const graves = de([250, 500], 'claridad'), agudos = de([2000, 4000], 'claridad');
+  const rt = fiable ? de([500, 1000, 2000], 'rt') : null;
+  const rtGraves = fiable ? de([250, 500], 'rt') : null;
+  // Con un analizador lento la claridad también sale baja (rellena las pausas): entonces no se clasifica.
+  const estado = !fiable ? 'desconocida' : (rt != null && rt >= 1.0) || (rtGraves != null && rtGraves >= 1.0) || claridad < 15 ? 'reverberante' : (rt != null && rt >= 0.6) || claridad < 22 ? 'media' : 'seca';
+  return { bandas, fiable, velocidad: Math.round(pctl(saltos, 0.95) || 0), claridad: round(claridad), emborrona: round(Math.max(0, agudos - graves)), rt: rt && round(rt, 0.1), rtGraves: rtGraves && round(rtGraves, 0.1), estado };
+}
+
 // ---------------------------------------------------------------- Asistente
 const PERFILES = {
   voz: { nombre: 'Voz cantada', hpf: 100, presencia: 3500, ratio: 5, attack: 10, release: 120 },
@@ -106,8 +167,12 @@ const PERFILES = {
 };
 
 // ltas: espectro medio de la toma (dB). niveles: nivel del canal (dBFS) muestreado durante la toma.
-function asistente(base, perfilId, ltas, niveles, state) {
+// toma: { frames, tiempos } espectros fotograma a fotograma, para analizar la sala.
+function asistente(base, perfilId, ltas, niveles, state, toma = {}) {
   const P = PERFILES[perfilId] || PERFILES.voz;
+  const habla = perfilId === 'habla';
+  const R = sala(toma.frames, toma.tiempos);
+  const viva = R?.estado === 'reverberante', media = R?.estado === 'media';
   const lv = niveles.filter((v) => v > -90).sort((a, b) => a - b);
   if (lv.length < 10 || lv[Math.floor(lv.length * 0.5)] < -60) {
     return { error: 'No llegó señal suficiente. Comprueba que se esté cantando/hablando por este canal y vuelve a intentarlo.' };
@@ -117,10 +182,27 @@ function asistente(base, perfilId, ltas, niveles, state) {
   const rel = (f1, f2) => bandAvg(ltas, f1, f2) - ref;
   const cambios = [];
   const notas = [];
+  if (R?.fiable) {
+    const txt = { seca: 'seca', media: 'con algo de reverberación', reverberante: 'muy reverberante' }[R.estado];
+    notas.push(`Sala ${txt}: claridad ${R.claridad} dB entre voz y pausas${R.rt ? `, reverberación aprox. ${R.rt} s` : ''}${R.emborrona >= 4 ? `; los graves-medios pierden ${R.emborrona} dB de claridad frente a los agudos` : ''}.`);
+  } else if (R && habla) notas.push('Se usa un ajuste estándar para voz hablada.');
 
-  // Filtro paso alto
+  // Filtro paso alto. En voz hablada, según la fundamental de quien habla (el pico de 80–300 Hz) y la sala:
+  // por debajo de la voz solo hay golpes, ruido y la cola grave de la sala.
+  let hpf = P.hpf;
+  if (habla) {
+    // Dónde empieza la voz: la frecuencia más baja que llega a 6 dB del máximo de 80–400 Hz.
+    let pico = -Infinity;
+    for (let i = idxOf(80); i <= idxOf(400); i++) pico = Math.max(pico, ltas[i]);
+    let fi = idxOf(60);
+    while (fi < idxOf(400) && ltas[fi] < pico - 6) fi++;
+    const f0 = FREQS[fi];
+    // Cerca del inicio de la voz: los golpes de aire de la P y la B (plosivas) quedan por debajo y se cortan.
+    hpf = Math.min(200, round(clamp(f0 * 0.9, 100, 170), 5) + (viva ? 20 : media ? 10 : 0));
+    notas.push(`La voz empieza hacia ${Math.round(f0)} Hz. Paso alto a ${hpf} Hz para quitar los golpes de aire de la P y la B${viva || media ? ', algo más alto por la sala' : ''}. Si aún se oyen, súbelo de 10 en 10 Hz o usa un antipop.`);
+  }
   cambios.push({ addr: base + '/preamp/hpon', value: 1, label: 'Filtro paso alto activado', grupo: 'Filtro' },
-    { addr: base + '/preamp/hpf', value: X.hpf(P.hpf), label: `Paso alto a ${P.hpf} Hz`, grupo: 'Filtro' });
+    { addr: base + '/preamp/hpf', value: X.hpf(hpf), label: `Paso alto a ${hpf} Hz`, grupo: 'Filtro' });
   if (rel(40, 90) > -12) notas.push('Mucha energía por debajo de 90 Hz (golpes, ruido de escenario): el paso alto lo limpia.');
 
   cambios.push({ addr: base + '/eq/on', value: 1, label: 'EQ activado', grupo: 'EQ' });
@@ -133,44 +215,91 @@ function asistente(base, perfilId, ltas, niveles, state) {
   };
 
   // Banda 1: barro en graves-medios (200–500 Hz)
-  const mud = rel(200, 500) - 2;
+  // En voz hablada se suma lo que la sala emborrona los graves-medios (la cola de la sala vive ahí).
+  const sala1 = habla && R ? Math.min(3, Math.max(0, R.emborrona - 4) * 0.4) + (viva ? 1 : 0) : 0;
+  const mud = rel(200, 500) - 2 + sala1;
   if (mud > 1.5) {
     let fi = idxOf(200);
     for (let i = idxOf(200); i <= idxOf(500); i++) if (ltas[i] > ltas[fi]) fi = i;
-    band(1, 2, round(FREQS[fi], 10), -clamp(round(mud), 1.5, 6), 1.4, 'quitar barro');
+    band(1, 2, round(FREQS[fi], 10), -clamp(round(mud), 1.5, 6), habla ? 1.2 : 1.4, sala1 >= 1 ? 'barro y sala' : 'quitar barro');
   }
 
   // Banda 2: la resonancia más marcada entre 500 Hz y 8 kHz
-  const res = resonancias(ltas, { fmin: 500, fmax: 8000, max: 1 })[0];
+  const res = resonancias(ltas, { fmin: 500, fmax: habla ? 5000 : 8000, max: 1 })[0];
   if (res) band(2, 2, res.f, res.ganancia, res.q, 'resonancia');
 
   // Banda 3: presencia (inteligibilidad). En una voz típica, 2.5–5 kHz queda ~10 dB por debajo de los medios.
-  const pres = -10 - rel(2500, 5000);
-  if (pres > 2) band(3, 2, P.presencia, clamp(round(pres - 1), 1, 4), 1, 'presencia');
+  // En voz hablada importa más la inteligibilidad (consonantes, 2–4 kHz): objetivo algo más brillante,
+  // y más aún en una sala viva, donde la cola tapa las consonantes.
+  if (habla) {
+    const objetivo = viva ? -6 : media ? -7 : -8;
+    const pres = objetivo - rel(2000, 4000);
+    if (pres > 1.5) band(3, 2, P.presencia, clamp(round(pres), 1, viva ? 5 : 4), 1.2, 'inteligibilidad');
+  } else {
+    const pres = -10 - rel(2500, 5000);
+    if (pres > 2) band(3, 2, P.presencia, clamp(round(pres - 1), 1, 4), 1, 'presencia');
+  }
 
-  // Banda 4: aire. En una voz típica, 8–14 kHz queda ~22 dB por debajo de los medios.
-  const air = -22 - rel(8000, 14000);
-  if (air > 3) band(4, 4, 10000, clamp(round(air - 2), 1, 4), 0.7, 'aire');
+  // Banda 4. Voz hablada: sibilancia (5–9 kHz) antes que aire; en sala viva, nada de aire (realza las eses que rebotan).
+  if (habla) {
+    const sib = rel(5000, 9000) + 16;
+    if (sib > 3) {
+      let fi = idxOf(5000);
+      for (let i = idxOf(5000); i <= idxOf(9000); i++) if (ltas[i] > ltas[fi]) fi = i;
+      band(4, 2, round(FREQS[fi], 100), -clamp(round(sib - 1), 2, 5), 2, 'sibilancia');
+    } else if (!viva) {
+      const air = -24 - rel(8000, 14000);
+      if (air > 3) band(4, 4, 10000, clamp(round(air - 2), 1, 2), 0.7, 'aire');
+    }
+  } else {
+    // Banda 4: aire. En una voz típica, 8–14 kHz queda ~22 dB por debajo de los medios.
+    const air = -22 - rel(8000, 14000);
+    if (air > 3) band(4, 4, 10000, clamp(round(air - 2), 1, 4), 0.7, 'aire');
+  }
   if (cambios.length === 3) notas.push('El EQ tonal ya está equilibrado: no se proponen cambios de bandas.');
 
   // Compresor: umbral según la dinámica medida
-  const thr = clamp(round(pct(0.6) - 3), -40, -6);
-  const r = RATIOS[P.ratio];
-  const mg = clamp(round((-thr) * (1 - 1 / r) * 0.35), 0, 9);
+  // En voz hablada y sala viva se comprime menos: la compensación sube también la sala entre palabras.
+  const ratioIdx = habla && viva ? 4 : P.ratio;
+  const thr = clamp(round(habla ? pct(0.7) - 2 : pct(0.6) - 3), -40, -6);
+  const r = RATIOS[ratioIdx];
+  const mg = clamp(round((-thr) * (1 - 1 / r) * (habla ? (viva ? 0.2 : 0.3) : 0.35)), 0, habla ? 6 : 9);
   cambios.push(
     { addr: base + '/dyn/on', value: 1, label: 'Compresor activado', grupo: 'Compresor' },
     { addr: base + '/dyn/thr', value: X.thr(thr), label: `Umbral ${thr} dB`, grupo: 'Compresor' },
-    { addr: base + '/dyn/ratio', value: P.ratio, label: `Ratio ${r}:1`, grupo: 'Compresor' },
+    { addr: base + '/dyn/ratio', value: ratioIdx, label: `Ratio ${r}:1`, grupo: 'Compresor' },
     { addr: base + '/dyn/attack', value: X.attack(P.attack), label: `Ataque ${P.attack} ms`, grupo: 'Compresor' },
-    { addr: base + '/dyn/release', value: X.release(P.release), label: `Release ${P.release} ms`, grupo: 'Compresor' },
+    { addr: base + '/dyn/release', value: X.release(habla && viva ? 200 : P.release), label: `Release ${habla && viva ? 200 : P.release} ms`, grupo: 'Compresor' },
     { addr: base + '/dyn/knee', value: X.knee(2), label: 'Knee 2', grupo: 'Compresor', oculto: true },
     { addr: base + '/dyn/mgain', value: X.mgain(mg), label: `Ganancia de compensación +${mg} dB`, grupo: 'Compresor' },
   );
+  // Voz hablada: un expansor suave baja la sala y el ruido entre palabras. Se propone desmarcado.
+  // Solo si las caídas se pudieron medir: con medidores lentos las pausas parecen llenas.
+  if (habla && R?.fiable) {
+    const todo = niveles.filter((v) => v > -120).sort((a, b) => a - b);
+    const q = (p) => todo[Math.min(todo.length - 1, Math.floor(todo.length * p))];
+    const pausas = q(0.15), voz = q(0.8), hueco = voz - pausas;
+    if (hueco < 6) {
+      notas.push('Entre palabras el micrófono capta casi tanto (sala, PA, monitores) como la voz: acerca el micrófono o baja lo que le llega; ningún ajuste lo arregla del todo.');
+    } else if (hueco < 22 || viva) {
+      const gthr = round(pausas + hueco * 0.4), rango = viva ? 10 : 6;
+      cambios.push(
+        { addr: base + '/gate/on', value: 1, label: `Expansor suave: −${rango} dB entre palabras (umbral ${gthr} dB)`, grupo: 'Expansor', marcado: false },
+        { addr: base + '/gate/mode', value: 0, label: 'Expansor 1:2', grupo: 'Expansor', oculto: true },
+        { addr: base + '/gate/thr', value: X.gthr(gthr), label: '', grupo: 'Expansor', oculto: true },
+        { addr: base + '/gate/range', value: X.range(rango), label: '', grupo: 'Expansor', oculto: true },
+        { addr: base + '/gate/attack', value: X.attack(2), label: '', grupo: 'Expansor', oculto: true },
+        { addr: base + '/gate/hold', value: X.hold(60), label: '', grupo: 'Expansor', oculto: true },
+        { addr: base + '/gate/release', value: X.release(300), label: '', grupo: 'Expansor', oculto: true },
+      );
+      notas.push(`Entre palabras queda ${round(hueco)} dB por debajo de la voz. El expansor (desmarcado) lo baja otros ${rango} dB; si corta finales de palabra, baja su umbral.`);
+    }
+  }
   notas.push(`Nivel medido: medio ${round(pct(0.5))} dBFS, picos ${round(pct(0.95))} dBFS.`);
   if (pct(0.95) > -3) notas.push('Los picos rozan 0 dBFS: baja un poco la ganancia de entrada.');
   if (pct(0.5) < -40) notas.push('La señal llega baja: sube la ganancia de entrada antes de comprimir.');
 
-  return { perfil: P.nombre, cambios, notas, resonancias: resonancias(ltas) };
+  return { perfil: P.nombre, cambios, notas, resonancias: resonancias(ltas), sala: R };
 }
 
-module.exports = { N, FREQS, toGrid, smooth, powerMean, resonancias, corteResonancia, asistente, PERFILES };
+module.exports = { N, FREQS, toGrid, smooth, powerMean, resonancias, corteResonancia, asistente, sala, PERFILES };

@@ -9,6 +9,7 @@
     "start": "node server.js",
     "servicio": "node servicio.js",
     "simulador": "node simulador.js",
+    "probar": "node herramientas/probar-consola.js",
     "empaquetar:windows": "node herramientas/empaquetar-windows.js"
   },
   "license": "MIT"

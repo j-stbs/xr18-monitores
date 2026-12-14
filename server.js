@@ -157,32 +157,91 @@ function allQueryAddresses() {
   return list;
 }
 
+// Para herramientas/probar-consola.js: la lista de direcciones que lee la app, con el tipo que usaría al escribir.
+if (process.argv.includes('--direcciones')) {
+  process.stdout.write(JSON.stringify({ direcciones: allQueryAddresses().map((a) => [a, typeOf(a)]), escribibles: allQueryAddresses().filter(techCanWrite) }));
+  process.exit(0);
+}
+
 // ---------------------------------------------------------------- UDP
 
 const state = {};
 const udp = dgram.createSocket('udp4');
 let lastSeen = 0;
 let connected = false;
-let sendQueue = [];
-let sendTimer = null;
 
 function sendNow(address, args) {
   if (!mixerIp) return;
   udp.send(oscMessage(address, args), MIXER_PORT, mixerIp);
 }
 
+// ---- Control de flujo. Con la XR18 real por WiFi, a ~650 mensajes/s se perdían 2 de cada 3 respuestas
+// (herramientas/probar-consola.js). Ahora no se manda a ritmo fijo: como mucho VENTANA consultas sin
+// respuesta, y cada respuesta deja pasar la siguiente; así va tan rápido como la consola aguanta.
+const VENTANA = 6, ESPERA_RESP = 400;
+const colaConsultas = [], enCola = new Set();
+const enVuelo = new Map();   // dirección -> hora de envío
+const ultimaResp = new Map(); // dirección -> hora de la última respuesta (para comprobar escenas)
 function enqueue(address) {
-  sendQueue.push(address);
-  if (sendTimer) return;
-  sendTimer = setInterval(() => {
-    for (let k = 0; k < 2; k++) { const a = sendQueue.shift(); if (a) sendNow(a); }
-    if (!sendQueue.length) { clearInterval(sendTimer); sendTimer = null; }
-  }, 3);
+  if (enCola.has(address) || enVuelo.has(address)) return;
+  enCola.add(address);
+  colaConsultas.push(address);
+  bombearConsultas();
 }
+function bombearConsultas() {
+  while (enVuelo.size < VENTANA && colaConsultas.length) {
+    const a = colaConsultas.shift();
+    enCola.delete(a);
+    enVuelo.set(a, Date.now());
+    sendNow(a);
+  }
+}
+// Escrituras: en lotes de LOTE_ESC; tras cada lote se consulta la última dirección y se espera la respuesta
+// (la consola ya procesó el lote). Si una dirección se repite en la cola (arrastre de fader), vale la última.
+const LOTE_ESC = 6;
+const colaEsc = new Map();
+let escEnLote = 0, barrera = null, ultimaEsc = 0;
+function encolarEscritura(addr, args) {
+  colaEsc.delete(addr);
+  colaEsc.set(addr, args);
+  bombearEscrituras();
+}
+function bombearEscrituras() {
+  while (!barrera && colaEsc.size) {
+    const [addr, args] = colaEsc.entries().next().value;
+    colaEsc.delete(addr);
+    const now = Date.now();
+    if (now - ultimaEsc > 50) escEnLote = 0; // tras una pausa empieza un lote nuevo (un fader suelto no espera)
+    ultimaEsc = now;
+    sendNow(addr, args);
+    if (++escEnLote >= LOTE_ESC) { escEnLote = 0; barrera = { addr, t: now }; sendNow(addr); }
+  }
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [a, t] of enVuelo) if (now - t > ESPERA_RESP) enVuelo.delete(a); // perdida: reconsultar() la recoge
+  if (barrera && now - barrera.t > ESPERA_RESP) barrera = null;
+  bombearConsultas();
+  bombearEscrituras();
+}, 100);
+const escriturasPendientes = () => colaEsc.size > 0 || !!barrera;
 
 function queryAll() {
-  sendQueue = [];
+  colaConsultas.length = 0;
+  enCola.clear();
   allQueryAddresses().forEach(enqueue);
+  clearTimeout(reconsultaTimer);
+  reconsultaTimer = setTimeout(() => reconsultar(1), 4000);
+}
+// Por WiFi se pierde alguna respuesta: lo que falte se vuelve a pedir enseguida (sin esperar a la lectura completa).
+let reconsultaTimer = null;
+function reconsultar(intento) {
+  if (!connected) return;
+  const faltan = allQueryAddresses().filter((a) => state[a] === undefined);
+  if (!faltan.length) return;
+  if (intento > 4) { console.log(`La consola no respondió a ${faltan.length} parámetros (p. ej. ${faltan.slice(0, 3).join(', ')}).`); return; }
+  faltan.forEach(enqueue);
+  reconsultaTimer = setTimeout(() => reconsultar(intento + 1), 2500);
 }
 
 // ---- Medidores
@@ -231,8 +290,11 @@ udp.on('message', (buf, rinfo) => {
   const a = msg.args[0];
   if (a && msg.address !== '/xinfo' && a.type !== 'b') {
     types[msg.address] = a.type;
-    setState(msg.address, a.value);
+    if (!colaEsc.has(msg.address)) setState(msg.address, a.value); // si hay un valor más nuevo por enviar, manda ese
+    ultimaResp.set(msg.address, Date.now());
   }
+  if (enVuelo.delete(msg.address)) bombearConsultas();
+  if (barrera && msg.address === barrera.addr) { barrera = null; bombearEscrituras(); }
 });
 
 udp.on('error', (e) => console.error('UDP:', e.message));
@@ -425,6 +487,7 @@ let avgP = null;          // media de potencia (suavizado exponencial)
 let fuente = 'rta';
 let captura = null;       // { canal, perfil, fin, frames, niveles }
 const deshacer = {};      // canal -> valores anteriores
+const deshacerEq = {};    // canal -> EQ (1 o 2) que estaba activa antes de aplicar el asistente en la otra
 
 // Activa el análisis del canal durante ms milisegundos (RTA de la consola o USB).
 function analizar(ch, ms) {
@@ -457,6 +520,7 @@ function feed(spec, src) {
   avgP = avgP ? avgP.map((v, i) => v * 0.8 + p[i] * 0.2) : p;
   if (captura && captura.canal === rtaCanal) {
     captura.frames.push(spec);
+    captura.tiempos.push(Date.now()); // para medir cómo cae el sonido tras cada sílaba (sala)
   }
 }
 
@@ -473,7 +537,7 @@ setInterval(() => {
 
 function iniciarCaptura(ch, perfil, segundos) {
   analizar(ch, segundos * 1000 + 3000);
-  captura = { canal: ch, perfil, inicio: Date.now(), fin: Date.now() + segundos * 1000, frames: [], niveles: [] };
+  captura = { canal: ch, perfil, inicio: Date.now(), fin: Date.now() + segundos * 1000, frames: [], tiempos: [], niveles: [] };
   const t = setInterval(() => {
     const c = captura;
     const lvl = meters[ch - 1];
@@ -486,7 +550,7 @@ function iniciarCaptura(ch, perfil, segundos) {
     const base = '/ch/' + pad2(ch);
     const r = c.frames.length < 5
       ? { error: 'No llegaron datos del analizador. Comprueba la conexión con la consola (y el RTA con diagnostico.js).' }
-      : A.asistente(base, perfil, A.powerMean(c.frames), c.niveles, state);
+      : A.asistente(base, perfil, A.powerMean(c.frames), c.niveles, state, { frames: c.frames, tiempos: c.tiempos });
     broadcast('asistente', { canal: ch, estado: r.error ? 'error' : 'listo', ...r }, true);
   }, 100);
 }
@@ -648,6 +712,23 @@ const eqSlotAddrs = (ch) => {
     ...[1, 2, 3, 4].flatMap((n) => ['type', 'f', 'g', 'q'].map((k) => `${b}/eq/${n}/${k}`))];
 };
 const eqSnap = (ch) => Object.fromEntries(eqSlotAddrs(ch).filter((a) => state[a] !== undefined).map((a) => [a, state[a]]));
+const eqSlotsDe = (ch) => (datos.eqSlots[ch] ||= { activo: 1, nombres: ['', ''], slots: [null, null] });
+// Guarda la EQ activa y carga la otra en la consola.
+function cambiarEq(ch, slot) {
+  const e = eqSlotsDe(ch);
+  if (slot === e.activo) return;
+  e.slots[e.activo - 1] = eqSnap(ch);
+  const destino = e.slots[slot - 1];
+  if (destino) {
+    for (const [a, v] of Object.entries(destino)) if (eqSlotAddrs(ch).includes(a)) writeOsc(a, v);
+  } else {
+    e.slots[slot - 1] = eqSnap(ch); // la primera vez, EQ 2 parte de una copia de EQ 1
+  }
+  e.activo = slot;
+  console.log(`Canal ${ch}: EQ ${slot}${e.nombres[slot - 1] ? ' (' + e.nombres[slot - 1] + ')' : ''}`);
+  guardarDatos();
+  broadcast('eqslots', { canal: ch, ...e }, true);
+}
 
 // ---------------------------------------------------------------- HTTP
 
@@ -666,11 +747,11 @@ function readJson(req, cb, max = 20000) {
 function writeOsc(addr, value) {
   const t = typeOf(addr);
   let v = value;
-  if (t === 's') v = String(value).replace(/[^\x20-\x7EÀ-ÿ]/g, '').slice(0, 12);
+  if (t === 's') v = String(value).replace(/[^\x20-\x7EÀ-ÿ]/g, '').slice(0, 16); // la XR18 guarda hasta 16
   else if (t === 'i') v = Math.max(0, Math.min(100, Math.round(Number(value))));
   else v = Math.min(1, Math.max(0, Number(value)));
   if (t !== 's' && !Number.isFinite(v)) return false;
-  sendNow(addr, [{ type: t, value: v }]);
+  encolarEscritura(addr, [{ type: t, value: v }]);
   setState(addr, v);
   return true;
 }
@@ -816,20 +897,52 @@ function listaEscenas() {
   }).filter(Boolean).sort((a, b) => b.fecha.localeCompare(a.fecha));
 }
 
-// Envío pausado (unos 650 mensajes/s) para no saturar la consola al cargar una escena.
-let cargaCola = [], cargaTimer = null;
+// Carga con comprobación: se escribe todo (con el control de flujo de las escrituras), se vuelve a leer de la
+// consola y lo que no coincida se reenvía, hasta 3 rondas. Por WiFi se pierden mensajes en las ráfagas.
+const esperarMs = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const mismoValor = (a, b) => (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) <= 0.002 : a === b);
+async function vaciarEscrituras(max = 20000) {
+  const t0 = Date.now();
+  while (escriturasPendientes() && Date.now() - t0 < max) await esperarMs(20);
+}
+// Pide las direcciones a la consola y espera a que respondan (o a que pase el tiempo). Devuelve las que respondieron.
+async function releer(addrs, max = 6000) {
+  const t0 = Date.now();
+  addrs.forEach(enqueue);
+  let ok = [];
+  while (Date.now() - t0 < max) {
+    await esperarMs(50);
+    ok = addrs.filter((a) => (ultimaResp.get(a) || 0) >= t0);
+    if (ok.length === addrs.length) break;
+    if (!enVuelo.size && !colaConsultas.length) addrs.filter((a) => (ultimaResp.get(a) || 0) < t0).forEach(enqueue); // perdidas
+  }
+  return new Set(ok);
+}
+let cargaEnCurso = Promise.resolve();
+async function comprobarCarga(nombre, cambios) {
+  const t0 = Date.now();
+  let pendientes = cambios, reenviados = 0;
+  for (let ronda = 1; ronda <= 3; ronda++) {
+    await vaciarEscrituras();
+    const leidas = await releer(pendientes.map(([a]) => a));
+    pendientes = pendientes.filter(([a, v]) => !leidas.has(a) || !mismoValor(state[a], v));
+    if (!pendientes.length || ronda === 3) break;
+    reenviados += pendientes.length;
+    for (const [a, v] of pendientes) writeOsc(a, v);
+  }
+  const txt = `Escena «${nombre}» comprobada en la consola: ${cambios.length - pendientes.length} de ${cambios.length} parámetros correctos` +
+    `${reenviados ? ` (${reenviados} reenviados)` : ''} en ${((Date.now() - t0) / 1000).toFixed(1)} s.`;
+  console.log(txt + (pendientes.length ? ` No se confirmaron: ${pendientes.slice(0, 5).map(([a]) => a).join(', ')}${pendientes.length > 5 ? '…' : ''}` : ''));
+  if (pendientes.length) registrarEvento(`Escena «${nombre}»: ${pendientes.length} parámetros no se pudieron confirmar en la consola.`);
+}
+
 function cargarEscena(e, partes) {
   const quiero = new Set(partes);
   const cambios = Object.entries(e.valores).filter(([a]) => quiero.has(parteDe(a)));
   // Los enlaces de buses primero: cambian cómo se interpretan los envíos.
   cambios.sort(([a], [b]) => (b.startsWith('/config/') ? 1 : 0) - (a.startsWith('/config/') ? 1 : 0));
-  cargaCola.push(...cambios);
-  if (!cargaTimer) {
-    cargaTimer = setInterval(() => {
-      for (let k = 0; k < 2; k++) { const c = cargaCola.shift(); if (c) writeOsc(c[0], c[1]); }
-      if (!cargaCola.length) { clearInterval(cargaTimer); cargaTimer = null; }
-    }, 3);
-  }
+  for (const [a, v] of cambios) writeOsc(a, v);
+  cargaEnCurso = cargaEnCurso.then(() => comprobarCarga(e.nombre, cambios)).catch((err) => console.error('Escena:', err.message));
   if (quiero.has('salidas')) { datos.muescas = {}; avisarFbd(); } // las muescas de la escena ya no son "del detector"
   if (quiero.has('app')) {
     const ids = new Set(STRIPS.map((x) => x.id));
@@ -946,6 +1059,9 @@ const server = http.createServer((req, res) => {
       if (!(ch >= 1 && ch <= 16) || !cambios.length || !cambios.every((c) => typeof c?.addr === 'string' && techCanWrite(c.addr) && typeof c.value === 'number')) {
         res.writeHead(400).end(); return;
       }
+      // EQ 1 o EQ 2: si se pide la que no está activa, se activa antes (la actual queda guardada).
+      const eq = Number(b?.eq), antes = eqSlotsDe(ch).activo;
+      if ((eq === 1 || eq === 2) && eq !== antes) { cambiarEq(ch, eq); deshacerEq[ch] = antes; } else delete deshacerEq[ch];
       // Guarda lo que había para poder deshacer
       const prev = new Map();
       for (const c of cambios) if (!prev.has(c.addr) && state[c.addr] !== undefined) prev.set(c.addr, state[c.addr]);
@@ -964,6 +1080,7 @@ const server = http.createServer((req, res) => {
       const ch = Number(b?.canal), f = Number(b?.f), g = Number(b?.ganancia), q = Number(b?.q);
       if (!(ch >= 1 && ch <= 16) || !(f >= 20 && f <= 20000) || !(g >= -15 && g <= 0) || !(q >= 0.3 && q <= 10)) { res.writeHead(400).end(); return; }
       const cambios = A.corteResonancia('/ch/' + pad2(ch), { f, ganancia: g, q }, state);
+      delete deshacerEq[ch];
       const prev = new Map();
       for (const c of cambios) if (!prev.has(c.addr) && state[c.addr] !== undefined) prev.set(c.addr, state[c.addr]);
       deshacer[ch] = [...prev].map(([addr, value]) => ({ addr, value }));
@@ -982,6 +1099,7 @@ const server = http.createServer((req, res) => {
       if (!list) { res.writeHead(404).end(); return; }
       for (const c of list) writeOsc(c.addr, c.value);
       delete deshacer[ch];
+      if (deshacerEq[ch]) { cambiarEq(ch, deshacerEq[ch]); delete deshacerEq[ch]; } // vuelve a la EQ que estaba activa
       broadcast('deshacer', { canal: ch, disponible: false }, true);
       res.writeHead(204).end();
     });
@@ -993,23 +1111,15 @@ const server = http.createServer((req, res) => {
     readJson(req, (b) => {
       const ch = Number(b?.canal), slot = Number(b?.slot);
       if (!(ch >= 1 && ch <= 16) || !(slot === 1 || slot === 2)) { res.writeHead(400).end(); return; }
-      const e = datos.eqSlots[ch] || { activo: 1, nombres: ['', ''], slots: [null, null] };
+      const e = eqSlotsDe(ch);
       if (typeof b.nombre === 'string') {
         e.nombres[slot - 1] = b.nombre.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 16);
+        guardarDatos();
+        broadcast('eqslots', { canal: ch, ...e }, true);
       } else if (slot !== e.activo) {
-        e.slots[e.activo - 1] = eqSnap(ch);
-        const destino = e.slots[slot - 1];
-        if (destino) {
-          for (const [a, v] of Object.entries(destino)) if (eqSlotAddrs(ch).includes(a)) writeOsc(a, v);
-        } else {
-          e.slots[slot - 1] = eqSnap(ch); // la primera vez, EQ 2 parte de una copia de EQ 1
-        }
-        e.activo = slot;
-        console.log(`Canal ${ch}: EQ ${slot}${e.nombres[slot - 1] ? ' (' + e.nombres[slot - 1] + ')' : ''}`);
+        delete deshacerEq[ch]; // tras cambiar a mano, deshacer ya no cambia de EQ
+        cambiarEq(ch, slot);
       }
-      datos.eqSlots[ch] = e;
-      guardarDatos();
-      broadcast('eqslots', { canal: ch, ...e }, true);
       res.writeHead(204).end();
     });
     return;

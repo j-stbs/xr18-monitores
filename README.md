@@ -88,7 +88,7 @@ El resto de este README es la referencia técnica.
 - **Tablet / ordenador** (y móvil en horizontal): tiras verticales por **páginas**, sin scroll horizontal.
   Barra superior: ‹ › (o deslizar, o flechas del teclado), grupos para saltar a su página y **Todos**
   para ver todos los canales a la vez (tiras más estrechas, en 1–3 filas).
-- En cualquier fader **hay que arrastrar**: un toque accidental no cambia nada. Rueda del ratón en ordenador.
+- En cualquier fader **hay que arrastrar**: un toque accidental no cambia nada. La rueda del ratón y el trackpad no mueven parámetros (solo desplazan la página).
 - ★ fija "mis canales" en un grupo al principio. Desde el enlace: `?mix=5&fav=ch13,ch14` (ideal para un QR).
 - Grupos plegables (toca el nombre vertical del grupo), botón **Compacta** y ⛶ pantalla completa.
   En iPhone: Compartir → *Añadir a pantalla de inicio*.
@@ -224,6 +224,44 @@ estrecha de la XR18) en la **EQ de 6 bandas de esa salida**. Un par de mezclas e
   se publica en el repositorio público `j-stbs/xr18-monitores-manual` con `sh herramientas/publicar-manual.sh`.
   Ese repositorio solo contiene `docs/`.
 - `docs/` está marcado `export-ignore`: no viaja en los ZIP de las versiones ni en las actualizaciones.
+
+## Pruebas automáticas con la consola real
+
+Con el equipo conectado a la red de la consola (no hace falta internet):
+
+```
+npm run probar                  # pregunta antes de cambiar nada
+npm run probar -- --solo-lectura
+```
+
+Pasos de la prueba:
+
+1. Busca la consola y mide la latencia.
+2. Lee los ~1300 parámetros que usa la app, comprueba sus tipos y guarda una copia.
+3. Comprueba los medidores y el RTA.
+4. Arranca un servidor de prueba (`mezcla-prueba.local`) y comprueba que conecta y que el mDNS responde.
+
+En modo completo, además:
+
+1. Escribe desde la app un parámetro de cada tipo y comprueba que llega.
+2. Guarda y carga una escena por UDP y comprueba que no se pierde nada.
+3. Prueba el asistente y el detector de acoples.
+4. Con música:
+   - comprueba si el medidor va después de la ganancia y antes del fader;
+   - comprueba qué fuente del RTA es cada mezcla (incluida la 6) y cuál es el Main.
+
+Todo lo que cambia lo deja como estaba, también si se corta con Ctrl+C. Al final puede probar desde un
+teléfono conectado a la WiFi de la consola.
+
+El informe queda en `informes/consola-…/informe.txt`. En la misma carpeta queda `copia-consola.json`, que
+también se puede subir como escena. Para volver a la copia:
+`npm run probar -- --restaurar informes/consola-…/copia-consola.json`.
+
+Preparación para el modo completo:
+
+- Sin nadie con los in-ears puestos y con los altavoces bajos.
+- Música por una o dos entradas (mejor en estéreo) enviada al Main y a las mezclas. El resto de canales, en silencio.
+- Cerrados el servidor normal de la app, X AIR Edit y la MIX-APP.
 
 ## Diagnóstico con la consola real
 
