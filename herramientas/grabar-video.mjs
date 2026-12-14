@@ -1,7 +1,8 @@
 // Graba docs/video/index.html (animación 1920×1080) en docs/video/intro.mp4, fotograma a fotograma.
 //   node herramientas/grabar-video.mjs            → video completo (30 fps)
 //   node herramientas/grabar-video.mjs 3 20 47.5  → solo esos instantes como PNG (para revisar)
-// Necesita Google Chrome y macOS (codifica con AVFoundation: herramientas/codificar.swift).
+// Necesita Google Chrome y macOS (codifica con AVFoundation: herramientas/codificar.swift; la música la
+// sintetiza herramientas/musica-video.mjs y la une herramientas/unir-audio.swift).
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -69,7 +70,12 @@ try {
     // Póster: un fotograma del título.
     await ev('verFotograma(3.2)');
     fs.writeFileSync(path.join(DOCS, 'video', 'poster.jpg'), Buffer.from((await cmd('Page.captureScreenshot', { format: 'jpeg', quality: 88 })).data, 'base64'));
-    execFileSync('swift', [path.join(RAIZ, 'herramientas', 'codificar.swift'), dirF, String(FPS), path.join(DOCS, 'video', 'intro.mp4'), '2500000'], { stdio: 'inherit' });
+    // Video sin sonido, luego la banda sonora (herramientas/musica-video.mjs) en AAC, y se unen sin recodificar.
+    const mudo = path.join(tmp, 'mudo.mp4'), wav = path.join(tmp, 'musica.wav'), m4a = path.join(tmp, 'musica.m4a');
+    execFileSync('swift', [path.join(RAIZ, 'herramientas', 'codificar.swift'), dirF, String(FPS), mudo, '2500000'], { stdio: 'inherit' });
+    execFileSync('node', [path.join(RAIZ, 'herramientas', 'musica-video.mjs'), wav, String(total / FPS)], { stdio: 'inherit' });
+    execFileSync('afconvert', ['-f', 'm4af', '-d', 'aac', '-b', '160000', wav, m4a]);
+    execFileSync('swift', [path.join(RAIZ, 'herramientas', 'unir-audio.swift'), mudo, m4a, path.join(DOCS, 'video', 'intro.mp4')], { stdio: 'inherit' });
   }
 } finally {
   ws.close(); srv.close();
