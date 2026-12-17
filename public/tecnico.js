@@ -1058,7 +1058,7 @@
       const end = el('div', 'row end');
       end.append(close);
       f.append(nuevo, row, el('p', 'escmsg ' + msg.k, msg.t), list,
-        el('p', 'note', 'Las escenas se guardan en la carpeta "escenas" del ordenador donde corre el servidor. Al cargar una, antes se guarda una copia automática de cómo estaba la consola.'), end);
+        el('p', 'note', 'Las escenas se guardan en la carpeta "escenas" del ordenador donde corre el servidor. Al cargar una, antes se guarda una copia automática de cómo estaba la consola. Se conservan las 5 copias más recientes; las escenas que guardas tú no se borran nunca.'), end);
       dlg.append(f);
     };
 
@@ -1071,7 +1071,7 @@
 
   // ---------------------------------------------------------------- Menú Herramientas
   // Diálogos que se repintan con datos en vivo (un solo oyente por evento).
-  const vistas = { msg: null, dev: null, hist: null };
+  const vistas = { msg: null, dev: null, hist: null, un: null };
   XR.on('mensajes', () => vistas.msg?.());
   XR.on('dispositivos', () => { vistas.msg?.(); vistas.dev?.(); });
   XR.on('historial', () => vistas.hist?.());
@@ -1082,6 +1082,7 @@
     ['Historial y deshacer', () => openHistorial()],
     ['Escenas', () => $('btnEsc').onclick()],
     ['Grupos', () => $('btnGroups').onclick()],
+    ['Ultranet (DN4816-O)', () => openUltranet()],
     ['Actualizaciones', () => XRAviso.actualizar(S.actualizacion, true), () => (S.actualizacion?.nueva ? 'nueva' : null)],
   ];
   // Aviso de nueva versión en GitHub (lo busca el servidor; instalar solo cuando el técnico lo pide).
@@ -1115,6 +1116,107 @@
   };
   const hora = (t) => new Date(t).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const mixLabel = (m) => (m ? `Mezcla ${m} · ${XR.busName(m)}` : 'Eligiendo mezcla');
+  // ---------------------------------------------------------------- Ruteo Ultranet
+  // Qué sale por cada una de las 16 salidas Ultranet de la XR18: una Midas DN4816-O (16 XLR) o mezcladores P16.
+  // Las mezclas siguen siendo las de la consola (Mezcla 1-6); aquí solo se elige por qué salida sale cada cosa.
+  const UNX = XRUltranet;
+  const nombreCh = (c) => S.state[`/ch/${String(c).padStart(2, '0')}/config/name`];
+  function fuenteUn(v) {
+    const f = UNX.FUENTES[v];
+    if (!f) return v === undefined ? '—' : String(v);
+    if (f.tipo === 'ch') return nombreCh(f.n) ? `${f.txt} · ${nombreCh(f.n)}` : f.txt;
+    if (f.tipo === 'bus') return `${f.txt} · ${XR.busName(f.n)}`;
+    return f.txt;
+  }
+  let unTimer = null;
+  function openUltranet() {
+    const dlg = $('unDlg');
+    dlg.innerHTML = '';
+    const f = el('div', 'dbody');
+    f.append(el('h2', '', 'Ruteo Ultranet'),
+      el('p', 'note', 'Qué sale por cada una de las 16 salidas Ultranet de la consola: las 16 salidas XLR de una Midas DN4816-O o los canales de un mezclador personal P16. Las mezclas de los músicos siguen siendo Mezcla 1–6: aquí solo eliges por dónde salen.'));
+    const aviso = el('p', 'warn');
+    aviso.hidden = true;
+    const lista = el('div', 'unlista');
+    const cab = el('div', 'unfila cab');
+    cab.append(el('span', '', 'Sal.'), el('span', '', 'Fuente'), el('span', '', 'Punto'), el('span', '', 'Nivel'), el('span'));
+    lista.append(cab);
+    const filas = [];
+    for (let o = 1; o <= UNX.SALIDAS; o++) {
+      const fila = el('div', 'unfila');
+      const src = el('select'), pos = el('select', 'unpos');
+      src.title = `Fuente de la salida ${o}`; pos.title = `Punto de la señal de la salida ${o}`;
+      const bar = el('div', 'unbar'), barIn = el('i'), txt = el('small', '', '—');
+      bar.append(barIn);
+      src.onchange = () => XR.send(UNX.dir(o, 'src'), Number(src.value));
+      pos.onchange = () => XR.send(UNX.dir(o, 'pos'), Number(pos.value));
+      fila.append(el('b', '', String(o)), src, pos, bar, txt);
+      lista.append(fila);
+      filas.push({ o, src, pos, barIn, txt });
+    }
+    // Las opciones llevan los nombres actuales de canales y mezclas.
+    const opciones = () => {
+      for (const r of filas) {
+        if (document.activeElement === r.src) continue;
+        r.src.innerHTML = '';
+        let grupo = null, og = null;
+        for (const fu of UNX.FUENTES) {
+          if (fu.grupo !== grupo) { grupo = fu.grupo; og = el('optgroup'); og.label = grupo; r.src.append(og); }
+          og.append(new Option(fuenteUn(fu.v), fu.v));
+        }
+        if (!r.pos.options.length) UNX.PUNTOS.forEach((t, i) => r.pos.append(new Option(t, i)));
+      }
+    };
+    const valores = () => {
+      let faltan = 0;
+      for (const r of filas) {
+        const vs = S.state[UNX.dir(r.o, 'src')], vp = S.state[UNX.dir(r.o, 'pos')];
+        if (vs === undefined) faltan++;
+        if (document.activeElement !== r.src) r.src.value = vs ?? '';
+        if (document.activeElement !== r.pos) r.pos.value = vp ?? '';
+        if (vs === undefined) r.src.selectedIndex = -1;
+        if (vp === undefined) r.pos.selectedIndex = -1;
+      }
+      aviso.hidden = !(faltan === UNX.SALIDAS && S.connected);
+      aviso.textContent = 'La consola no ha respondido al ruteo Ultranet. Si sigue así, ejecuta las pruebas con la consola (npm run probar) y envía el informe.';
+    };
+    const niveles = () => {
+      const n = S.ultranet || [];
+      for (const r of filas) {
+        const v = n[r.o - 1];
+        const on = v !== undefined && v > -90;
+        r.barIn.style.width = (on ? 100 - Math.max(0, Math.min(100, (v + 60) / 60 * 100)) : 100) + '%'; // tapa lo que no suena
+        r.txt.textContent = on ? Math.round(v) + ' dB' : '—';
+      }
+    };
+    const preajuste = el('button', '', 'Preajuste in-ears');
+    preajuste.type = 'button';
+    preajuste.title = 'Mezclas 1–6 en las salidas 1–6 y Main L/R en 7–8, después del fader';
+    preajuste.onclick = () => {
+      if (!confirm('¿Poner Mezcla 1–6 en las salidas 1–6 y Main L/R en las salidas 7–8? Las salidas 9–16 no cambian.')) return;
+      for (const p of UNX.PREAJUSTE_INEARS) { XR.send(UNX.dir(p.salida, 'src'), p.src); XR.send(UNX.dir(p.salida, 'pos'), p.pos); }
+    };
+    const ayuda = el('details', 'fbhelp');
+    ayuda.append(el('summary', '', 'Cómo se usa'),
+      el('p', 'note', 'Conecta un cable de red (Cat5e o mejor) del puerto ULTRANET de la XR18 a la entrada Ultranet de la DN4816-O. La salida 1 de esta tabla es la salida XLR 1 de la caja, y así hasta la 16. Comprueba en el manual de la DN4816-O cómo se alimenta cuando no va por StageCONNECT.'),
+      el('p', 'note', 'Para los in-ears inalámbricos, lleva cada Mezcla a una salida (el preajuste lo hace) y conecta ahí los transmisores. Lo que los músicos ajustan en su móvil sale igual por esas salidas.'),
+      el('p', 'note', 'Punto: para un canal, dónde se toma la señal. «Antes del fader» no cambia al mover el fader del Main; «con mute» se calla si silencias el canal. Los niveles de la derecha son los de cada salida.'));
+    const acciones = rowOf(preajuste);
+    f.append(aviso, lista, acciones, ayuda, closeBtn(dlg));
+    dlg.append(f);
+    opciones(); valores(); niveles();
+    vistas.un = { valores, niveles, opciones };
+    if (!dlg.open) dlg.showModal();
+    const pedir = () => { if (dlg.open) XR.post('api/ultranet', {}); };
+    pedir();
+    clearInterval(unTimer);
+    unTimer = setInterval(pedir, 4000);
+  }
+  $('unDlg').addEventListener('close', () => { clearInterval(unTimer); vistas.un = null; S.ultranet = []; });
+  XR.on('ultranet', () => vistas.un?.niveles());
+  XR.on('update', (d) => { if (vistas.un && Object.keys(d).some((a) => a.startsWith('/routing/'))) vistas.un.valores(); });
+  XR.on('structure', () => { if (vistas.un) { vistas.un.opciones(); vistas.un.valores(); } });
+
   function closeBtn(dlg) { const c = el('button', '', 'Cerrar'); c.type = 'button'; c.onclick = () => dlg.close(); const r = rowOf(c); r.classList.add('end'); return r; }
 
   // ---------------------------------------------------------------- Mensajes a los músicos
@@ -1359,6 +1461,8 @@
     if ((m = addr.match(/^(\/.+?)\/(gate|dyn|preamp)\/(\w+)$/))) return [`${nombreDe(m[1])}: ${{ gate: 'gate', dyn: 'compresor', preamp: 'preamp' }[m[2]]} ${m[3]}`, (v) => (+v).toFixed(2)];
     if ((m = addr.match(/^(\/.+?)\/grp\/(dca|mute)$/))) return [`${nombreDe(m[1])}: ${m[2] === 'dca' ? 'DCA' : 'grupos de mute'}`, (v) => [1, 2, 3, 4].filter((g) => v & (1 << (g - 1))).join(', ') || 'ninguno'];
     if ((m = addr.match(/^\/config\/mute\/(\d)$/))) return [`Grupo de mute ${muteName(Number(m[1]))}`, (v) => (v ? 'MUTE' : 'sonando')];
+    if ((m = addr.match(/^\/routing\/p16\/(\d\d)\/src$/))) return [`Ultranet ${Number(m[1])}: fuente`, (v) => fuenteUn(v)];
+    if ((m = addr.match(/^\/routing\/p16\/(\d\d)\/pos$/))) return [`Ultranet ${Number(m[1])}: punto`, (v) => XRUltranet.PUNTOS[v] ?? String(v)];
     return [addr, (v) => String(typeof v === 'number' ? +v.toFixed(3) : v)];
   }
   const quienTxt = (q) => (q.tipo === 'tecnico' ? `Técnico (${q.equipo})` : q.tipo === 'musico' ? `${mixLabel(q.mix)} (${q.equipo})` : 'Desconocido');

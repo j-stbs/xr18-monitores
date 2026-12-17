@@ -237,6 +237,23 @@
   }
 
   /* Historial */
+  /* Ruteo Ultranet */
+  .unlista { display: grid; gap: 4px; max-height: 58dvh; overflow-y: auto; }
+  .unfila { display: grid; grid-template-columns: 34px minmax(0, 1.3fr) minmax(0, 1fr) minmax(90px, .8fr) 58px; gap: 8px; align-items: center;
+    padding: 6px 10px; border-radius: 10px; background: var(--panel2); }
+  .unfila > b { font-size: 15px; text-align: center; font-variant-numeric: tabular-nums; }
+  .unfila select { width: 100%; min-width: 0; }
+  /* La escala de color es fija (−60…0 dB); la parte apagada la tapa una capa desde la derecha. */
+  .unfila .unbar { position: relative; height: 10px; border-radius: 5px; overflow: hidden;
+    background: linear-gradient(90deg, #2fbf71 0 70%, #e7c43a 70% 88%, #ef4b4b 88%); }
+  .unfila .unbar i { position: absolute; top: 0; right: 0; bottom: 0; width: 100%; background: var(--slot); }
+  .unfila small { font-size: 12px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+  .unfila.cab { background: none; padding-top: 0; padding-bottom: 0; }
+  .unfila.cab span { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  @media (max-width: 640px) {
+    .unfila { grid-template-columns: 28px minmax(0, 1fr) 54px; }
+    .unfila .unpos { grid-column: 2; } .unfila .unbar { grid-column: 2; } .unfila.cab { display: none; }
+  }
   .histlist { display: grid; gap: 4px; max-height: 60dvh; overflow-y: auto; }
   .hist { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 8px 12px; border-radius: 10px; background: var(--panel2); }
   .hist b { display: block; font-size: 14px; }
@@ -314,10 +331,12 @@
 <dialog id="devDlg"></dialog>
 <dialog id="gainDlg" class="wide"></dialog>
 <dialog id="histDlg"></dialog>
+<dialog id="unDlg" class="wide"></dialog>
 <div id="toolsMenu" class="menu" hidden></div>
 
 <script src="comun.js"></script>
 <script src="aviso-version.js"></script>
+<script src="ultranet.js"></script>
 <script src="tecnico.js"></script>
 </body>
 </html>

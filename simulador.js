@@ -56,6 +56,8 @@ names.forEach((_, i) => {
   put(`/ch/${pad2(i + 1)}/grp/dca`, 'i', dca); put(`/ch/${pad2(i + 1)}/grp/mute`, 'i', i >= 12 && i <= 14 ? 1 : 0);
 });
 put('/-stat/rta/source', 'i', 0);
+// Ruteo Ultranet: por defecto, canales 1-16 antes del fader.
+for (let o = 1; o <= 16; o++) { put(`/routing/p16/${pad2(o)}/src`, 'i', o - 1); put(`/routing/p16/${pad2(o)}/pos`, 'i', 8); }
 put('/config/buslink/1-2', 'i', 1); put('/config/buslink/3-4', 'i', 0); put('/config/buslink/5-6', 'i', 0);
 const pans = [0.5, 0.5, 0.35, 0.7, 0.3, 0.15, 0.85, 0.5, 0.2, 0.8, 0.1, 0.9, 0.5, 0.35, 0.65, 0.6];
 names.forEach((_, i) => { for (const b of [1, 3, 5]) put(`/ch/${pad2(i + 1)}/mix/0${b}/pan`, 'f', pans[i]); });
@@ -182,6 +184,20 @@ setInterval(() => {
       if (v > rta[i]) rta[i] = 10 * Math.log10(Math.pow(10, rta[i] / 10) + Math.pow(10, v / 10));
     }
   }
+  // /meters/5: 6 aux, L/R, 16 Ultranet (según su ruteo), 18 USB, auriculares.
+  const m5 = [...m1.slice(26, 32), m1[36], m1[37]];
+  for (let o = 1; o <= 16; o++) {
+    const src = s[`/routing/p16/${pad2(o)}/src`]?.value ?? o - 1, pos = s[`/routing/p16/${pad2(o)}/pos`]?.value ?? 8;
+    let v = src < 38 ? m1[src] : -128;
+    if (src < 16 && v > -120) {
+      const ch = `/ch/${pad2(src + 1)}`;
+      if (pos === 10) v += dbFader(s[ch + '/mix/fader']?.value ?? 0);
+      if (pos % 2 === 1 && s[ch + '/mix/on']?.value === 0) v = -128; // los puntos «con mute»
+    }
+    m5.push(Math.max(-128, v));
+  }
+  for (let i = 0; i < 18; i++) m5.push(-128);
+  m5.push(m1[36], m1[37]);
   const now = Date.now();
   for (const [k, ts] of meterSubs) {
     if (now - ts > 10000) { meterSubs.delete(k); continue; }
@@ -189,6 +205,7 @@ setInterval(() => {
     const [ip, port] = addr.split(':');
     if (which === '/meters/1') sock.send(oscMessage('/meters/1', [{ type: 'b', value: blob(m1) }]), +port, ip);
     if (which === '/meters/4') sock.send(oscMessage('/meters/4', [{ type: 'b', value: blob(rta) }]), +port, ip);
+    if (which === '/meters/5') sock.send(oscMessage('/meters/5', [{ type: 'b', value: blob(m5) }]), +port, ip);
   }
 }, 50);
 

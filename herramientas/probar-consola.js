@@ -6,6 +6,7 @@
 //   node herramientas/probar-consola.js --solo-lectura  no cambia nada
 //   node herramientas/probar-consola.js --si            todas las pruebas, sin preguntar
 //   node herramientas/probar-consola.js --ip 192.168.1.1
+//   node herramientas/probar-consola.js --voz 1          con --si, graba también la voz del canal 1 (sala)
 //   node herramientas/probar-consola.js --restaurar informes/consola-…/copia-consola.json
 //
 // Antes de tocar nada guarda una copia de la consola (copia-consola.json, también se puede subir como
@@ -20,6 +21,7 @@ const path = require('path');
 const readline = require('readline');
 const { spawn, execFileSync } = require('child_process');
 const { oscMessage, parseOsc, parseMeterBlob } = require('../osc');
+const UN = require('../public/ultranet.js');
 
 const RAIZ = path.join(__dirname, '..');
 const PUERTO_XR = 10024;
@@ -28,7 +30,7 @@ const VERSION_APP = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 
 
 const argv = process.argv.slice(2);
 const opcion = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : undefined; };
-const ARGS = { ip: opcion('--ip'), soloLectura: argv.includes('--solo-lectura'), si: argv.includes('--si'), restaurar: opcion('--restaurar') };
+const ARGS = { ip: opcion('--ip'), soloLectura: argv.includes('--solo-lectura'), si: argv.includes('--si'), restaurar: opcion('--restaurar'), voz: opcion('--voz') };
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -93,9 +95,9 @@ sock.on('message', (buf, r) => {
     if (!IP || r.address !== IP) return;
   }
   if (!IP || r.address !== IP) return;
-  if ((m.address === '/meters/1' || m.address === '/meters/4') && m.args[0]?.type === 'b') {
+  if (/^\/meters\/[145]$/.test(m.address) && m.args[0]?.type === 'b') {
     const v = parseMeterBlob(m.args[0].value);
-    for (const f of oyentes) f(m.address === '/meters/1' ? 1 : 4, v);
+    for (const f of oyentes) f(Number(m.address.slice(-1)), v);
     return;
   }
   const a = m.args[0];
@@ -184,16 +186,19 @@ function leerRafaga(lista, { porTick = 2, cadaMs = 3, espera = 1200 } = {}) {
 // Medidores: /meters/1 (40 valores: 16 canales, aux L/R, FX 1-4 L/R, buses 1-6, FX sends, LR, monitor) y /meters/4 (RTA).
 let renovar = null;
 function suscribir() {
-  const f = () => { enviar('/xremote'); enviar('/meters', [{ type: 's', value: '/meters/1' }]); enviar('/meters', [{ type: 's', value: '/meters/4' }]); };
+  const f = () => {
+    enviar('/xremote');
+    for (const n of [1, 4, 5]) enviar('/meters', [{ type: 's', value: '/meters/' + n }]); // 5: salidas (Ultranet)
+  };
   f();
   renovar = setInterval(f, 5000);
 }
 function medir(ms) {
   return new Promise((ok) => {
-    const m1 = [], m4 = [];
-    const f = (k, v) => (k === 1 ? m1 : m4).push(v);
+    const m1 = [], m4 = [], m5 = [];
+    const f = (k, v) => (k === 1 ? m1 : k === 4 ? m4 : m5).push(v);
     oyentes.add(f);
-    setTimeout(() => { oyentes.delete(f); ok({ m1, m4 }); }, ms);
+    setTimeout(() => { oyentes.delete(f); ok({ m1, m4, m5 }); }, ms);
   });
 }
 const nivel = (frames, i) => potMedia(frames.map((f) => f[i]).filter((x) => x !== undefined));
@@ -677,6 +682,8 @@ function casosEscritura() {
   if (d) { alterna(`/dca/${d}/on`); paso(`/dca/${d}/fader`); }
   const g = [1, 2, 3, 4].find((x) => libre('mute', x - 1));
   if (g) alterna(`/config/mute/${g}`);
+  // Ruteo Ultranet: la salida 16 cambia de fuente y de punto un momento.
+  sig(UN.dir(UN.SALIDAS, 'src'), UN.FUENTES.length); sig(UN.dir(UN.SALIDAS, 'pos'), UN.PUNTOS.length);
   return { L, d, g };
 }
 
@@ -970,6 +977,119 @@ async function conSenal() {
     crudo.conSenal.main = r;
     res(r.rta != null && r.rta < -6 ? 'ok' : r.idx[36] < -6 ? 'fallo' : 'aviso', `Fuente 31 = Main LR: RTA ${r1(r.rta)} dB, medidor del Main ${r1(r.idx[36])} dB.`);
   } else res('omitido', `Main LR: ${S.nombre} no suena por el Main (o el fader está abajo).`);
+
+  await ultranet();
+}
+
+// Ruteo Ultranet (página de la DN4816-O): con la salida 16 de prueba, el nivel de la salida (/meters/5)
+// tiene que seguir al medidor de la fuente elegida. Así se comprueba la tabla de public/ultranet.js.
+async function ultranet() {
+  const o = UN.SALIDAS, aS = UN.dir(o, 'src'), aP = UN.dir(o, 'pos'), im = UN.MEDIDOR_SALIDA(o);
+  crudo.ultranet = {};
+  if (V0[aS] === undefined || V0[aP] === undefined) {
+    res('fallo', `Ultranet: la consola no respondió a ${aS} / ${aP}; la página de ruteo no funcionará con este firmware.`);
+    return;
+  }
+  info(`Ultranet: las salidas ${o - 1} y ${o} cambian de fuente unos segundos (si hay algo conectado ahí, se oirá).`);
+  res('ok', `Ultranet: la consola responde al ruteo (salida ${o}: fuente ${V0[aS]}, punto ${V0[aP]}; tipos ${T[aS]}/${T[aP]}).`);
+  const prueba = async (src, pos) => {
+    escribir(aS, src, T[aS] || 'i'); escribir(aP, pos, T[aP] || 'i');
+    await esperar(700);
+    const m = await medir(1500);
+    if (!m.m5.length) return null;
+    const ref = UN.medidor(src);
+    return { salida: nivel(m.m5, im), fuente: ref == null ? null : nivel(m.m1, ref) };
+  };
+  // Fuentes: el canal con señal, un canal en silencio, una mezcla con señal y Main L.
+  const casos = [];
+  if (S.canal) casos.push({ src: S.canal - 1, txt: S.nombre, suena: true });
+  else casos.push({ src: 16, txt: 'Aux L', suena: true });
+  if (TC) casos.push({ src: TC - 1, txt: `Canal ${TC} (en silencio)`, suena: false });
+  const m0 = await medir(1200);
+  for (let b = 1; b <= 6; b++) if (nivel(m0.m1, 25 + b) > -50) { casos.push({ src: 25 + b, txt: `Mezcla ${b}`, suena: true }); break; }
+  if (nivel(m0.m1, 36) > -50) casos.push({ src: 36, txt: 'Main L', suena: true });
+  if (!m0.m5.length) { res('fallo', 'Ultranet: la consola no envía los niveles de las salidas (/meters/5).'); return; }
+  let bien = 0, mal = 0;
+  for (const c of casos) {
+    const r = await prueba(c.src, 8);
+    crudo.ultranet[c.src] = r;
+    if (!r) continue;
+    const coincide = c.suena ? r.salida > -60 && Math.abs(r.salida - r.fuente) < 6 : r.salida < -70 || r.salida < (r.fuente ?? -128) + 6;
+    coincide ? bien++ : mal++;
+    res(coincide ? 'ok' : 'fallo', `Ultranet fuente ${c.src} = ${c.txt}: salida ${r1(r.salida)} dB, medidor de la fuente ${r1(r.fuente)} dB → ${coincide ? 'coincide' : 'NO coincide'}.`);
+  }
+  if (mal) info('La tabla de fuentes de public/ultranet.js no coincide con esta consola: envía el informe.');
+  // Punto: el mismo canal por la salida 15 «antes del fader» (8) y por la 16 «después del fader» (10), medidas a la vez:
+  // la diferencia tiene que ser la posición del fader del canal (se baja 10 dB para que se note).
+  if (S.canal) {
+    const fa = S.base + '/mix/fader', f0 = V0[fa], o2 = o - 1, a2S = UN.dir(o2, 'src'), a2P = UN.dir(o2, 'pos');
+    if (typeof f0 === 'number' && dbFader(f0) > -30 && V0[a2S] !== undefined) {
+      const f1 = faderDb(dbFader(f0) - 10), esperado = dbFader(f1);
+      escribir(fa, f1);
+      escribir(a2S, S.canal - 1, T[a2S] || 'i'); escribir(a2P, 8, T[a2P] || 'i');
+      escribir(aS, S.canal - 1, T[aS] || 'i'); escribir(aP, UN.POST, T[aP] || 'i');
+      await esperar(700);
+      const m = await medir(2000);
+      escribir(fa, f0);
+      const pre = nivel(m.m5, UN.MEDIDOR_SALIDA(o2)), post = nivel(m.m5, im);
+      const d = post - pre;
+      crudo.ultranet.punto = { pre, post, fader: esperado };
+      const ok = Number.isFinite(d) && Math.abs(d - esperado) < 3;
+      res(ok ? 'ok' : 'aviso', `Ultranet punto: antes del fader ${r1(pre)} dB, después del fader ${r1(post)} dB (fader en ${r1(esperado)} dB) → ${ok ? 'los puntos 8 y 10 son los esperados' : 'sin confirmar'}.`);
+    } else res('omitido', `Ultranet punto: el fader de ${S.nombre} está muy bajo para comprobarlo.`);
+  }
+}
+
+// ---------------------------------------------------------------- 8b. Voz real para medir la sala (opcional)
+// 20 s de voz hablada por un micrófono con la PA como en un culto. Se guardan los espectros tal como los
+// recibe el análisis de la sala (voz-sala.json) para ajustarlo con datos de la sala real.
+async function vozSala() {
+  seccion('8b', 'Voz real para medir la sala (opcional)');
+  const nombre = (c) => V0[`/ch/${pad2(c)}/config/name`] || '';
+  const conNombre = Array.from({ length: 16 }, (_, i) => i + 1).filter((c) => nombre(c));
+  const sugerido = Number(ARGS.voz) || conNombre.find((c) => /pastor|speech|habla|predic/i.test(nombre(c))) || S?.canal || 1;
+  let canal = sugerido;
+  if (ARGS.si) {
+    if (!ARGS.voz) { res('omitido', 'Grabación de voz no hecha (con --si hace falta --voz <canal>).'); return; }
+  } else {
+    out('   Sirve para ajustar el análisis de la sala del asistente con tu sala real (no cambia nada).');
+    out('   Hace falta: quitar la música, la PA encendida como en un culto y alguien hablando por el micrófono');
+    out('   unos 20 segundos, con las pausas normales entre frases (leer un texto en voz alta va bien).');
+    const r = await preguntar('\n¿Grabar ahora la voz? [s/N] ');
+    if (!['s', 'si', 'sí'].includes(r)) { res('omitido', 'Grabación de voz no hecha.'); return; }
+    if (conNombre.length) info('Canales: ' + conNombre.map((c) => `${c} ${nombre(c)}`).join(' · '));
+    const c = Number(await preguntar(`   ¿Qué canal? [${sugerido}${nombre(sugerido) ? ' ' + nombre(sugerido) : ''}] `)) || sugerido;
+    canal = c >= 1 && c <= 16 ? c : sugerido;
+    await preguntar('   Pulsa Enter y empieza a hablar enseguida (se graban 20 s). ');
+  }
+  apuntar('/-stat/rta/source');
+  eventos.asistente = [];
+  info(`Grabando el canal ${canal}${nombre(canal) ? ' (' + nombre(canal) + ')' : ''}: habla ahora…`);
+  const r = await api('POST', '/api/asistente', { canal, perfil: 'habla', segundos: 20, toma: true }, { pin: true });
+  let fin = null, aviso = 0;
+  const t0 = Date.now();
+  while (r.status === 204 && Date.now() - t0 < 30000 && !fin) {
+    fin = eventos.asistente.find((x) => x.estado === 'listo' || x.estado === 'error');
+    const s = Math.floor((Date.now() - t0) / 5000) * 5;
+    if (!fin && s > aviso && s < 20) { aviso = s; info(`… ${20 - s} s`); }
+    await esperar(200);
+  }
+  if (!fin) { res('fallo', `La grabación no terminó (${r.status}).`); return; }
+  if (fin.estado === 'error') { res('aviso', `Grabación de voz: ${fin.error}`); return; }
+  const t = fin.toma || { frames: [], tiempos: [] };
+  const sa = fin.sala;
+  fs.mkdirSync(DIR, { recursive: true });
+  fs.writeFileSync(path.join(DIR, 'voz-sala.json'), JSON.stringify({
+    canal, nombre: nombre(canal), fecha: new Date().toISOString(), fuente: t.fuente,
+    sala: sa, notas: fin.notas, cambios: fin.cambios, toma: t,
+  }));
+  crudo.vozSala = { canal, fotogramas: t.frames.length, sala: sa };
+  const fps = t.tiempos.length > 1 ? (t.tiempos.length - 1) / (t.tiempos.at(-1) / 1000) : 0;
+  const voz = (t.niveles || []).filter((v) => v > -60).length / Math.max(1, (t.niveles || []).length);
+  res(t.frames.length >= 100 ? 'ok' : 'aviso', `Voz grabada: ${t.frames.length} espectros (${r1(fps)} por segundo, ${t.fuente === 'usb' ? 'USB' : 'RTA de la consola'}), con voz el ${Math.round(voz * 100)} % del tiempo. Guardado en voz-sala.json.`);
+  if (sa) res(sa.fiable ? 'ok' : 'aviso', `Sala según el asistente: ${sa.estado} · reverberación ${sa.rt ?? '—'} s (graves ${sa.rtGraves ?? '—'} s) · claridad ${sa.claridad ?? '—'} dB · velocidad del analizador ${sa.velocidad} dB/s.`,
+    sa.bandas.map((b) => `${b.f} Hz: claridad ${b.claridad} dB, caída ${b.caida ?? '—'} dB/s, T ${b.rt ?? '—'} s`));
+  else res('aviso', 'Sala: no hay bastantes espectros para analizarla.');
 }
 
 // ---------------------------------------------------------------- 9. Restauración y comprobación final
@@ -1082,6 +1202,7 @@ async function main() {
   }
   if (completo) {
     await conSenal();
+    if (servidorOk) await vozSala();
     await final();
   } else {
     seccion(5, 'Pruebas que cambian la consola');

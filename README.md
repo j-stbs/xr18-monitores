@@ -17,7 +17,7 @@ El servidor cuenta como **un solo cliente** para la consola, se conecte quien se
 | **Quien instala** (una vez) | Descarga `XR18Web-Windows-….zip` de *Releases*, lo descomprime y ejecuta **Instalar.cmd**. Pregunta PIN, nombre en la red y token de GitHub. |
 | **El día del servicio** | Enciende la XR18 y el PC. El servidor arranca solo. En la vista del servidor (acceso del escritorio), *Consola* debe decir **Conectada**. |
 | **Músicos** | Se conectan a la Wi-Fi de la consola y abren `mezcla.local/` (o la IP, o el QR). Eligen su mezcla y **arrastran** los faders. ★ fija sus canales arriba. |
-| **Técnico** | `mezcla.local/tecnico` + PIN. Capas LR / Mezclas / FX, páginas de canales y editor de canal (toca el nombre). En *Herramientas*: mensajes, dispositivos, ganancia, historial, escenas y grupos. También **Acoples**. |
+| **Técnico** | `mezcla.local/tecnico` + PIN. Capas LR / Mezclas / FX, páginas de canales y editor de canal (toca el nombre). En *Herramientas*: mensajes, dispositivos, ganancia, historial, escenas, grupos y ruteo Ultranet. También **Acoples**. |
 | **Actualizar** | Cuando aparece «Nueva versión disponible en GitHub», pulsa *Actualizar ahora* fuera del servicio. Si la versión nueva falla, vuelve sola a la anterior. |
 
 El resto de este README es la referencia técnica.
@@ -125,6 +125,10 @@ En la cabecera, **Herramientas ▾** (☰ en el móvil):
 - **Historial y deshacer**: cada cambio con quién lo hizo (técnico o la mezcla del músico) y un botón para
   deshacerlo. Un arrastre de fader es un solo cambio. También anota escenas cargadas y muescas del detector de acoples.
 - **Escenas** y **Grupos** (que ahora incluye los nombres de los grupos de mute).
+- **Ultranet (DN4816-O)**: qué sale por cada una de las 16 salidas Ultranet (`/routing/p16/01–16/src` y `/pos`), con
+  el nivel de cada salida (`/meters/5`) y un preajuste para in-ears (Mezclas 1–6 en 1–6, Main L/R en 7–8). Con una
+  Midas DN4816-O son 16 salidas XLR. No añade mezclas. La tabla de fuentes está en `public/ultranet.js` y
+  `npm run probar` la comprueba con la consola (salidas 15 y 16).
 
 Además:
 - **Aviso de saturación**: ⚠ en la tira (y en el nombre de su grupo arriba) durante 15 s cuando un canal o salida llega a −1 dBFS.
@@ -137,7 +141,7 @@ Además:
 Botón **Escenas**: guarda la escena actual con un nombre, la descarga como archivo (`.xr18.json`), sube un archivo
 descargado antes y la carga en la consola. Al cargar eliges qué partes aplicar: nombres y colores, Main LR,
 mezclas de monitores, procesado de canales, EQ de salidas, ganancia y 48V (desmarcado por defecto) y los grupos y
-EQ 1/EQ 2 de la app. Antes de cargar se guarda sola una copia "Antes de cargar…" para poder volver atrás.
+EQ 1/EQ 2 de la app. Antes de cargar se guarda sola una copia "Antes de cargar…" para poder volver atrás (se conservan las 5 más recientes; las escenas guardadas a mano no se borran).
 Las escenas viven en la carpeta `escenas/` junto al servidor (o `XR_ESCENAS`). Son de esta app: no son los
 snapshots internos de la XR18 ni los `.scn` de X AIR Edit.
 
@@ -250,6 +254,9 @@ En modo completo, además:
 4. Con música:
    - comprueba si el medidor va después de la ganancia y antes del fader;
    - comprueba qué fuente del RTA es cada mezcla (incluida la 6) y cuál es el Main.
+5. Opcional: graba 20 s de voz hablada por un micrófono, con la PA como en un culto, y guarda los
+   espectros en `voz-sala.json` para ajustar el análisis de la sala con la sala real. Pregunta antes y
+   propone el canal del pastor; con `--si` solo se hace si se indica el canal (`--voz 1`).
 
 Todo lo que cambia lo deja como estaba, también si se corta con Ctrl+C. Al final puede probar desde un
 teléfono conectado a la WiFi de la consola.

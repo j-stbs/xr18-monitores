@@ -13,6 +13,7 @@ const A = require('./analizador');
 const usb = require('./usb');
 const FB = require('./acoples');
 const upd = require('./actualizar');
+const UN = require('./public/ultranet.js'); // ruteo Ultranet (salidas P16 / DN4816-O)
 
 // Últimas líneas del registro, para la vista del servidor (/servidor).
 const REGISTRO = [];
@@ -112,12 +113,13 @@ const TECNICO = [
   /^\/ch\/(0[1-9]|1[0-6])\/grp\/(dca|mute)$/,       // asignación a DCA / grupos de mute (máscara de bits)
   /^\/dca\/[1-4]\/(on|fader|config\/(name|color))$/,
   /^\/config\/mute\/[1-4]$/,
+  /^\/routing\/p16\/(0[1-9]|1[0-6])\/(src|pos)$/,     // ruteo Ultranet (salidas de la DN4816-O)
 ];
 const techCanWrite = (addr) => TECNICO.some((re) => re.test(addr));
 
 // Tipo OSC de cada dirección: el que nos dio la consola o, si no, por patrón.
 const types = {};
-const INT_RE = /\/(on|color|mode|type|ratio|phantom|invert|hpon|lr|auto|\d\d)$|^\/config\/buslink\/|\/grp\/(dca|mute)$|^\/config\/mute\/\d$/;
+const INT_RE = /\/(on|color|mode|type|ratio|phantom|invert|hpon|lr|auto|src|pos|\d\d)$|^\/config\/buslink\/|\/grp\/(dca|mute)$|^\/config\/mute\/\d$/;
 function typeOf(addr) {
   if (types[addr]) return types[addr];
   if (addr.endsWith('/name')) return 's';
@@ -154,6 +156,8 @@ function allQueryAddresses() {
   for (const d of [1, 2, 3, 4]) list.push(`/dca/${d}/on`, `/dca/${d}/fader`, `/dca/${d}/config/name`, `/dca/${d}/config/color`, `/config/mute/${d}`);
   for (let c = 1; c <= 16; c++) list.push(`/ch/${pad2(c)}/grp/dca`, `/ch/${pad2(c)}/grp/mute`);
   for (let i = 1; i <= 36; i++) list.push('/-stat/solosw/' + pad2(i));
+  // Ruteo Ultranet: fuente y punto de cada una de las 16 salidas
+  for (let o = 1; o <= UN.SALIDAS; o++) list.push(UN.dir(o, 'src'), UN.dir(o, 'pos'));
   return list;
 }
 
@@ -251,10 +255,13 @@ let rtaUntil = 0;
 let meterDirty = false;
 let rtaDirty = false;
 let rtaCanal = 0;
+// Niveles de las 16 salidas Ultranet (/meters/5), solo mientras alguien tiene abierta la página de ruteo.
+let ultranetUntil = 0, ultranet = [], ultranetDirty = false;
 
 function subscribeMeters() {
   sendNow('/meters', [{ type: 's', value: '/meters/1' }]);
   if (Date.now() < rtaUntil) sendNow('/meters', [{ type: 's', value: '/meters/4' }]);
+  if (Date.now() < ultranetUntil) sendNow('/meters', [{ type: 's', value: '/meters/5' }]);
 }
 
 udp.on('message', (buf, rinfo) => {
@@ -282,6 +289,12 @@ udp.on('message', (buf, rinfo) => {
     broadcast('status', statusPayload());
   }
   if (msg.address === '/meters/1' && msg.args[0]?.type === 'b') { meters = parseMeterBlob(msg.args[0].value); meterDirty = true; return; }
+  if (msg.address === '/meters/5' && msg.args[0]?.type === 'b') {
+    const v = parseMeterBlob(msg.args[0].value);
+    ultranet = Array.from({ length: UN.SALIDAS }, (_, i) => v[UN.MEDIDOR_SALIDA(i + 1)] ?? -128);
+    ultranetDirty = true;
+    return;
+  }
   if (msg.address === '/meters/4' && msg.args[0]?.type === 'b') {
     rta = parseMeterBlob(msg.args[0].value); rtaDirty = true;
     if (!usbStop && rta.length) { feed(A.toGrid(rta), 'rta'); detectar(rta, null); }
@@ -368,6 +381,7 @@ function broadcast(event, data, onlyTech = false) {
 setInterval(() => {
   if (meterDirty && clients.size) { meterDirty = false; broadcast('meters', meters.map((v) => Math.round(v * 2) / 2)); }
   if (rtaDirty && Date.now() < rtaUntil) { rtaDirty = false; broadcast('rta', rta.map((v) => Math.round(v)), true); }
+  if (ultranetDirty && Date.now() < ultranetUntil) { ultranetDirty = false; broadcast('ultranet', ultranet.map((v) => Math.round(v * 2) / 2), true); }
 }, 80);
 
 function statusPayload() {
@@ -535,9 +549,10 @@ setInterval(() => {
   }, true);
 }, 250);
 
-function iniciarCaptura(ch, perfil, segundos) {
+// toma: devolver también los espectros fotograma a fotograma (la prueba con la consola los guarda para ajustar sala()).
+function iniciarCaptura(ch, perfil, segundos, toma = false) {
   analizar(ch, segundos * 1000 + 3000);
-  captura = { canal: ch, perfil, inicio: Date.now(), fin: Date.now() + segundos * 1000, frames: [], tiempos: [], niveles: [] };
+  captura = { canal: ch, perfil, toma, inicio: Date.now(), fin: Date.now() + segundos * 1000, frames: [], tiempos: [], niveles: [] };
   const t = setInterval(() => {
     const c = captura;
     const lvl = meters[ch - 1];
@@ -551,6 +566,9 @@ function iniciarCaptura(ch, perfil, segundos) {
     const r = c.frames.length < 5
       ? { error: 'No llegaron datos del analizador. Comprueba la conexión con la consola (y el RTA con diagnostico.js).' }
       : A.asistente(base, perfil, A.powerMean(c.frames), c.niveles, state, { frames: c.frames, tiempos: c.tiempos });
+    if (c.toma && !r.error) {
+      r.toma = { fuente, frames: c.frames.map((f) => f.map((v) => Math.round(v * 10) / 10)), tiempos: c.tiempos.map((x) => x - c.tiempos[0]), niveles: c.niveles };
+    }
     broadcast('asistente', { canal: ch, estado: r.error ? 'error' : 'listo', ...r }, true);
   }, 100);
 }
@@ -834,11 +852,13 @@ const PARTES = {
   procesado: 'Procesado de canales (HPF, gate, compresor, EQ)',
   salidas: 'EQ de las salidas (Main y buses, incluye muescas)',
   entrada: 'Ganancia y 48V',
+  ruteo: 'Ruteo Ultranet (salidas P16 / DN4816-O)',
   app: 'Grupos y EQ 1 / EQ 2 de la app',
 };
 function parteDe(a) {
   if (/\/config\/(name|color)$/.test(a)) return 'nombres';
   if (a.startsWith('/headamp/')) return 'entrada';
+  if (a.startsWith('/routing/')) return 'ruteo';
   if (/^\/ch\/\d\d\/(preamp|gate|dyn|eq)\//.test(a)) return 'procesado';
   if (/^\/(lr|bus\/\d)\/eq\//.test(a)) return 'salidas';
   if (a.startsWith('/config/buslink/') || /\/mix\/0[1-6]\/(level|pan)$/.test(a) || /^\/bus\/\d\/mix\//.test(a)) return 'monitores';
@@ -882,6 +902,33 @@ function guardarEscena(e) {
   for (let i = 2; fs.existsSync(path.join(ESCENAS, final + '.json')); i++) final = `${id}-${i}`;
   fs.writeFileSync(path.join(ESCENAS, final + '.json'), JSON.stringify(e, null, 1));
   return final;
+}
+// Copias automáticas «Antes de cargar…»: se guardan con auto: true y se conservan solo las COPIAS_MAX más
+// recientes. Las escenas guardadas a mano nunca se borran. Las copias de versiones anteriores (sin la marca)
+// se reconocen por el nombre y por el id que genera guardarEscena.
+const COPIAS_MAX = 5;
+const PREFIJO_COPIA = 'Antes de cargar «';
+function esCopiaAuto(id, e) {
+  if (!e || typeof e.nombre !== 'string' || !e.nombre.startsWith(PREFIJO_COPIA)) return false;
+  return e.auto === true || /^\d{8}-\d{4}-antes-de-cargar-/.test(id);
+}
+function podarCopias() {
+  let files = [];
+  try { files = fs.readdirSync(ESCENAS).filter((f) => f.endsWith('.json')); } catch { return 0; }
+  const copias = [];
+  for (const f of files) {
+    const id = f.slice(0, -5);
+    if (!idValido(id)) continue;
+    let e = null;
+    try { e = JSON.parse(fs.readFileSync(path.join(ESCENAS, f), 'utf8')); } catch { continue; }
+    if (esCopiaAuto(id, e)) copias.push({ id, fecha: typeof e.fecha === 'string' ? e.fecha : '' });
+  }
+  copias.sort((a, b) => b.fecha.localeCompare(a.fecha) || b.id.localeCompare(a.id));
+  let n = 0;
+  for (const c of copias.slice(COPIAS_MAX)) {
+    try { fs.unlinkSync(path.join(ESCENAS, c.id + '.json')); n++; } catch {}
+  }
+  return n;
 }
 function leerEscena(id) {
   if (!idValido(id)) return null;
@@ -1024,6 +1071,16 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // Página de ruteo Ultranet abierta: pide los niveles de las salidas unos segundos (la página lo renueva).
+  if (url.pathname === '/api/ultranet' && req.method === 'POST') {
+    if (!pinOk(req)) { res.writeHead(403).end(); return; }
+    const apagado = Date.now() >= ultranetUntil;
+    ultranetUntil = Date.now() + 6000;
+    if (apagado) subscribeMeters();
+    res.writeHead(204).end();
+    return;
+  }
+
   if (url.pathname === '/api/rta' && req.method === 'POST') {
     if (!pinOk(req)) { res.writeHead(403).end(); return; }
     readJson(req, (b) => {
@@ -1045,7 +1102,7 @@ const server = http.createServer((req, res) => {
         broadcast('asistente', { canal: ch, estado: 'error', error: 'El detector de acoples está usando el analizador. Detenlo para usar el asistente.' }, true);
         res.writeHead(204).end(); return;
       }
-      iniciarCaptura(ch, b.perfil, Math.min(20, Math.max(4, Number(b.segundos) || 8)));
+      iniciarCaptura(ch, b.perfil, Math.min(20, Math.max(4, Number(b.segundos) || 8)), b.toma === true);
       res.writeHead(204).end();
     });
     return;
@@ -1280,7 +1337,9 @@ const server = http.createServer((req, res) => {
         const partes = (Array.isArray(b.partes) ? b.partes : []).filter((p) => PARTES[p]);
         if (!partes.length) return json(400, { error: 'Elige al menos una parte de la escena.' });
         // Copia de seguridad automática para poder deshacer.
-        const copia = guardarEscena(escenaActual(`Antes de cargar «${e.nombre}»`.slice(0, 60)));
+        const copia = guardarEscena({ ...escenaActual(`${PREFIJO_COPIA}${e.nombre}»`.slice(0, 60)), auto: true });
+        const podadas = podarCopias();
+        if (podadas) console.log(`Copias automáticas antiguas borradas: ${podadas} (se conservan las ${COPIAS_MAX} últimas)`);
         const n = cargarEscena(e, partes);
         console.log(`Escena cargada: "${e.nombre}" · ${partes.join(', ')} · ${n} parámetros (copia: ${copia})`);
         registrarEvento(`Escena cargada: «${e.nombre}» (${n} parámetros). Copia previa: «Antes de cargar…»`, clientePorCid(req.headers['x-cid']));
