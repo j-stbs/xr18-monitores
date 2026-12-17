@@ -108,7 +108,7 @@ header button.on { background: var(--acc); color: var(--acc-ink); }
 .htrack.drag .cap { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c, var(--acc)) 70%, transparent), 0 3px 10px rgba(0,0,0,.3); }
 .meter.h { width: auto; height: 5px; margin: 0 14px; -webkit-mask-image: repeating-linear-gradient(to right, #000 0 3px, transparent 3px 4px); mask-image: repeating-linear-gradient(to right, #000 0 3px, transparent 3px 4px);
   background: linear-gradient(to right, #27c06c 0%, #27c06c 62%, #f2c200 80%, #ff8a3d 92%, #ff3b4f 100%); }
-.meter.h i { inset: 0 0 0 auto; height: 100%; width: 100%; transition: width .07s linear; }
+.meter.h i { inset: 0 0 0 auto; height: 100%; width: 100%; }
 .hz .pan { height: 14px; margin: 0 14px; }
 .hrow .side { display: flex; flex-direction: column; gap: 3px; align-items: stretch; }
 .hrow .db { align-self: stretch; text-align: center; padding: 3px 0; font-size: 12px; }
@@ -145,7 +145,7 @@ header button.on { background: var(--acc); color: var(--acc-ink); }
   background: linear-gradient(to top, #27c06c 0%, #27c06c 62%, #f2c200 80%, #ff8a3d 92%, #ff3b4f 100%);
   -webkit-mask-image: repeating-linear-gradient(to top, #000 0 3px, transparent 3px 4px); mask-image: repeating-linear-gradient(to top, #000 0 3px, transparent 3px 4px); }
 .meter.st { width: 8px; }
-.meter i { position: absolute; inset: 0 0 auto 0; background: var(--meter-off); height: 100%; transition: height .07s linear; }
+.meter i { position: absolute; inset: 0 0 auto 0; background: var(--meter-off); height: 100%; }
 .track { flex: 1; position: relative; border-radius: 10px; touch-action: pan-x; cursor: ns-resize; }
 .track::before { content: ""; position: absolute; left: 50%; top: 10px; bottom: 10px; width: 6px; margin-left: -3px; border-radius: 3px; background: var(--slot); box-shadow: inset 0 1px 2px rgba(0,0,0,.25); }
 .track .fill { position: absolute; left: 50%; bottom: 10px; width: 6px; margin-left: -3px; border-radius: 3px; background: var(--c, var(--acc)); box-shadow: 0 0 10px color-mix(in srgb, var(--c, var(--acc)) 40%, transparent); }
@@ -242,4 +242,4 @@ button.primary:hover { background: color-mix(in srgb, var(--acc) 85%, #fff); }
   .pagebar { padding: 8px 8px 0; gap: 4px; }
   .pagebar .nav { width: 36px; }
 }
-@media (prefers-reduced-motion: reduce) { .meter i, button { transition: none; } }
+@media (prefers-reduced-motion: reduce) { button { transition: none; } }

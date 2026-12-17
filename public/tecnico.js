@@ -630,7 +630,7 @@
       const slots = el('div', 'slots');
       const seg = el('div', 'seg');
       const slotName = el('input');
-      slotName.type = 'text'; slotName.maxLength = 16; slotName.placeholder = 'Nombre (p. ej. Pastor)';
+      slotName.type = 'text'; slotName.maxLength = 16; slotName.placeholder = 'Nombre (p. ej. Voz principal)';
       slotName.title = 'Nombre de este ajuste de EQ';
       slotName.onkeydown = (e) => { if (e.key === 'Enter') slotName.blur(); };
       const slotOf = () => S.eqSlots[ch] || { activo: 1, nombres: ['', ''], slots: [null, null] };

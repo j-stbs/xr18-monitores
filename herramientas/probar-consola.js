@@ -1047,7 +1047,7 @@ async function vozSala() {
   seccion('8b', 'Voz real para medir la sala (opcional)');
   const nombre = (c) => V0[`/ch/${pad2(c)}/config/name`] || '';
   const conNombre = Array.from({ length: 16 }, (_, i) => i + 1).filter((c) => nombre(c));
-  const sugerido = Number(ARGS.voz) || conNombre.find((c) => /pastor|speech|habla|predic/i.test(nombre(c))) || S?.canal || 1;
+  const sugerido = Number(ARGS.voz) || conNombre.find((c) => /princ|lead|pastor|speech|habla|predic/i.test(nombre(c))) || S?.canal || 1;
   let canal = sugerido;
   if (ARGS.si) {
     if (!ARGS.voz) { res('omitido', 'Grabación de voz no hecha (con --si hace falta --voz <canal>).'); return; }

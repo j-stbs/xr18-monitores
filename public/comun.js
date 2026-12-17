@@ -146,19 +146,37 @@ window.XR = (() => {
   const meterPos = (db) => clamp((db + 60) / 60);
   // root: si se pasa, recibe la clase "clip" durante 15 s tras llegar a −1 dBFS (aviso de saturación).
   const CLIP_DB = -1, CLIP_MS = 15000;
-  function addMeter(iEl, idx, horiz = false, root = null) { meterEls.push({ iEl, idx, prop: horiz ? 'width' : 'height', root, clipT: 0, clip: false }); }
+  function addMeter(iEl, idx, horiz = false, root = null) { meterEls.push({ iEl, idx, prop: horiz ? 'width' : 'height', root, clipT: 0, clip: false, d: -70, px: -1 }); }
+  // Aviso de saturación con el valor real, sin suavizar.
   setInterval(() => {
     const now = Date.now();
     for (const m of meterEls) {
-      const db = meterDb(m.idx);
-      if (m.root) {
-        if (db >= CLIP_DB) m.clipT = now;
-        const c = now - m.clipT < CLIP_MS;
-        if (c !== m.clip) { m.clip = c; m.root.classList.toggle('clip', c); emit('clip'); }
-      }
-      if (m.iEl.isConnected) m.iEl.style[m.prop] = (1 - meterPos(db)) * 100 + '%'; // tiras de otras páginas: solo el aviso
+      if (!m.root) continue;
+      if (meterDb(m.idx) >= CLIP_DB) m.clipT = now;
+      const c = now - m.clipT < CLIP_MS;
+      if (c !== m.clip) { m.clip = c; m.root.classList.toggle('clip', c); emit('clip'); }
     }
   }, 70);
+  // Dibujo suavizado: la consola manda ~9 niveles por segundo; entre uno y otro el medidor sube rápido pero
+  // sin saltos (≈30 ms) y cae a velocidad constante, como un medidor de picos.
+  const SUBIDA_MS = 30, CAIDA_DB_S = 26;
+  const sinMovimiento = matchMedia('(prefers-reduced-motion: reduce)');
+  let tPrev = 0;
+  function pintarMedidores(t) {
+    const dt = tPrev ? Math.min(200, t - tPrev) : 16;
+    tPrev = t;
+    for (const m of meterEls) {
+      if (!m.iEl.isConnected) continue; // tiras de otras páginas: solo el aviso
+      const obj = Math.max(-70, meterDb(m.idx));
+      if (sinMovimiento.matches) m.d = obj;
+      else if (obj > m.d) m.d += (obj - m.d) * (1 - Math.exp(-dt / SUBIDA_MS));
+      else m.d = Math.max(obj, m.d - (CAIDA_DB_S * dt) / 1000);
+      const px = Math.round((1 - meterPos(m.d)) * 1000) / 10;
+      if (px !== m.px) { m.px = px; m.iEl.style[m.prop] = px + '%'; }
+    }
+    requestAnimationFrame(pintarMedidores);
+  }
+  requestAnimationFrame(pintarMedidores);
 
   // ---------- Arrastre relativo (tocar no cambia nada; hay que deslizar).
   function bindDrag(target, addr, { axis = 'y', def = 0, pad = 16 } = {}) {
