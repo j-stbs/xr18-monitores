@@ -116,7 +116,11 @@ El resto de este README es la referencia técnica.
   - Compresor completo, como en los canales.
   - Inserción de un efecto (FX 1–4) en la salida, por ejemplo un GEQ o un limitador.
 - **Editor de efectos** (toca un retorno o un envío de FX, o *Herramientas → Efectos*): FX 1–4 con el tipo
-  (los 61 de la XR18, agrupados) y sus ajustes con nombre y unidades, el envío (master) y el retorno. Para los GEQ,
+  (los 61 de la XR18, agrupados), el envío (master) y el retorno. Cada efecto se ve como el frente de un aparato
+  de rack: perillas, botones con LED, medidores y LED de entrada y salida del efecto (`/meters/3`, solo mientras el
+  editor está abierto) y una pantalla que dibuja lo que hace: cola de la reverb (predelay y decaimiento), ecos del
+  retardo con su realimentación, onda de la modulación a su velocidad, rotor del Leslie, semitonos del pitch o, en
+  el resto, la entrada y la salida de los últimos segundos (en dinámica y de-esser, salida − entrada). Los GEQ, con
   barras de 31 bandas. Avisa si el efecto está insertado en un canal o una salida. La tabla de tipos está en
   `public/efectos.js`, generada con `herramientas/generar-efectos.py` a partir de datos públicos (créditos en el
   archivo); `npm run probar` comprueba con la consola los tipos de cada parámetro.
@@ -143,8 +147,10 @@ En la cabecera, **Herramientas ▾** (☰ en el móvil):
 
 Además:
 - **Aviso de saturación**: ⚠ en la tira (y en el nombre de su grupo arriba) durante 15 s cuando un canal o salida llega a −1 dBFS.
-- **DCA** (capa Principal, grupo "DCA") y **grupos de mute** (botones "Mute" junto a las páginas). Qué canales van
-  en cada uno: editor de canal → pestaña **Asignar**. Un canal silenciado por un grupo se ve atenuado.
+- **DCA** (capa Principal, grupo "DCA") y **grupos de mute** (botones 1–4 junto a las páginas). Toca el nombre de
+  un DCA para cambiar nombre y color y elegir sus canales (un botón por canal). Toca **Mute** junto a los botones
+  para lo mismo con los grupos de mute: nombre, silenciar y canales de cada grupo. También desde el editor de canal
+  → pestaña **Asignar**. Un canal silenciado por un grupo se ve atenuado.
   Direcciones por confirmar con la consola real: `node diagnostico.js` las prueba.
 
 ## Escenas (técnico)
@@ -257,7 +263,7 @@ Pasos de la prueba:
 
 1. Busca la consola y mide la latencia.
 2. Lee los ~2100 parámetros que usa la app, comprueba sus tipos (también los de cada efecto según su tipo) y guarda una copia.
-3. Comprueba los medidores y el RTA.
+3. Comprueba los medidores (también los de los efectos) y el RTA.
 4. Arranca un servidor de prueba (`mezcla-prueba.local`) y comprueba que conecta y que el mDNS responde.
 
 En modo completo, además:

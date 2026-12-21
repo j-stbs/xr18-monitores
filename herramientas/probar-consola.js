@@ -96,7 +96,7 @@ sock.on('message', (buf, r) => {
     if (!IP || r.address !== IP) return;
   }
   if (!IP || r.address !== IP) return;
-  if (/^\/meters\/[145]$/.test(m.address) && m.args[0]?.type === 'b') {
+  if (/^\/meters\/[1345]$/.test(m.address) && m.args[0]?.type === 'b') {
     const v = parseMeterBlob(m.args[0].value);
     for (const f of oyentes) f(Number(m.address.slice(-1)), v);
     return;
@@ -189,17 +189,17 @@ let renovar = null;
 function suscribir() {
   const f = () => {
     enviar('/xremote');
-    for (const n of [1, 4, 5]) enviar('/meters', [{ type: 's', value: '/meters/' + n }]); // 5: salidas (Ultranet)
+    for (const n of [1, 3, 4, 5]) enviar('/meters', [{ type: 's', value: '/meters/' + n }]); // 3: efectos; 5: salidas (Ultranet)
   };
   f();
   renovar = setInterval(f, 5000);
 }
 function medir(ms) {
   return new Promise((ok) => {
-    const m1 = [], m4 = [], m5 = [];
-    const f = (k, v) => (k === 1 ? m1 : k === 4 ? m4 : m5).push(v);
+    const m1 = [], m3 = [], m4 = [], m5 = [];
+    const f = (k, v) => ({ 1: m1, 3: m3, 4: m4, 5: m5 })[k]?.push(v);
     oyentes.add(f);
-    setTimeout(() => { oyentes.delete(f); ok({ m1, m4, m5 }); }, ms);
+    setTimeout(() => { oyentes.delete(f); ok({ m1, m3, m4, m5 }); }, ms);
   });
 }
 const nivel = (frames, i) => potMedia(frames.map((f) => f[i]).filter((x) => x !== undefined));
@@ -493,12 +493,24 @@ async function medidores() {
   await esperar(400);
   const fuentes = new Set();
   const poll = setInterval(() => leer('/-stat/rta/source', 200).then((a) => a && fuentes.add(a.value)), 300);
-  const { m1, m4 } = await medir(3000);
+  const { m1, m3, m4 } = await medir(3000);
   clearInterval(poll);
   const n1 = m1[0]?.length, n4 = m4[0]?.length;
   crudo.medidores = { m1PorSeg: m1.length / 3, m4PorSeg: m4.length / 3, valoresM1: n1, valoresM4: n4 };
   res(m1.length > 20 && n1 >= 38 ? 'ok' : 'fallo', `/meters/1: ${(m1.length / 3).toFixed(1)} por segundo, ${n1 ?? 0} valores (se esperan ~20/s y 40).`);
   res(m4.length > 10 && n4 >= 100 ? 'ok' : 'fallo', `/meters/4 (RTA): ${(m4.length / 3).toFixed(1)} por segundo, ${n4 ?? 0} bandas (se esperan 100).`);
+  // /meters/3 (efectos): por FX, 2 de entrada, 10 internos y 2 de salida. El editor de efectos usa entrada y salida;
+  // los internos (¿reducción de ganancia?) se guardan para ver qué significan con cada efecto.
+  const n3 = m3[0]?.length;
+  res(m3.length > 10 && n3 >= 56 ? 'ok' : 'fallo', `/meters/3 (efectos): ${(m3.length / 3).toFixed(1)} por segundo, ${n3 ?? 0} valores (se esperan 56: 4 efectos × 14).`);
+  if (n3 >= 56) {
+    crudo.medidoresEfectos = [1, 2, 3, 4].map((f) => {
+      const o = (f - 1) * 14, l = (i) => Math.round(nivel(m3, o + i) * 10) / 10;
+      return { fx: f, tipo: FX.nombre(V0[`/fx/${f}/type`]), entrada: [l(0), l(1)], internos: Array.from({ length: 10 }, (_, i) => l(2 + i)), salida: [l(12), l(13)] };
+    });
+    const activos = crudo.medidoresEfectos.filter((e) => Math.max(...e.entrada) > SENAL);
+    info(`Medidores de efectos: ${activos.length ? activos.map((e) => `FX ${e.fx} (${e.tipo}) entrada ${Math.max(...e.entrada)} dB, salida ${Math.max(...e.salida)} dB`).join(' · ') : 'ningún efecto recibe señal ahora (es normal si no hay envíos a los FX)'}.`);
+  }
   if (fuentes.size > 1) res('aviso', `La fuente del RTA cambió sola durante la medida (${[...fuentes].join(', ')}): otro programa la está moviendo (¿el servidor normal con el detector de acoples, X AIR Edit, la MIX-APP?). Ciérralo y repite.`);
 
   niveles = (m1[0] || []).map((_, i) => nivel(m1, i));

@@ -101,6 +101,7 @@ window.XR = (() => {
     es.addEventListener('meters', (e) => { S.meters = JSON.parse(e.data); });
     es.addEventListener('rta', (e) => { S.rta = JSON.parse(e.data); emit('rta'); });
     es.addEventListener('ultranet', (e) => { S.ultranet = JSON.parse(e.data); emit('ultranet'); });
+    es.addEventListener('fxmeters', (e) => { S.fxMet = JSON.parse(e.data); emit('fxmeters'); });
     es.addEventListener('analisis', (e) => { S.analisis = JSON.parse(e.data); emit('analisis'); });
     es.addEventListener('asistente', (e) => { const d = JSON.parse(e.data); S.asistente[d.canal] = d; emit('asistente', d); });
     es.addEventListener('deshacer', (e) => { const d = JSON.parse(e.data); S.deshacer[d.canal] = d.disponible; emit('deshacer', d); });

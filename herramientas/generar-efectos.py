@@ -140,6 +140,20 @@ PAL = {
   'Four Pole Enabled': '4 polos', 'Side Chain': 'Side chain', 'Auto Gain': 'Ganancia auto', 'STLink': 'Enlace estéreo',
   'ERLevel': 'Nivel primeras refl.', 'ERLeft': 'Primeras refl. L', 'ERRight': 'Primeras refl. R', 'Auto Rel': 'Liberación auto',
   'Squeeze': 'Squeeze', 'Env Depth': 'Prof. envolvente', 'Env Spd': 'Vel. envolvente', 'Mono Pan': 'Panorama mono', 'Peak': 'Pico', 'Wave': 'Onda', 'Reso': 'Resonancia', 'Stages': 'Etapas', 'Tune': 'Afinación',
+  # Los que quedaban en inglés (De-esser, Xtec, rotary, amplis, Combinator…).
+  'Male': 'Voz', 'Low (M)': 'Graves (M)', 'High (M)': 'Agudos (M)', 'Low S': 'Graves (S)', 'High S': 'Agudos (S)',
+  'Lo Boost': 'Realce graves', 'Lo Atten': 'Atenuación graves', 'Hi Width': 'Ancho agudos', 'Hi Boost': 'Realce agudos',
+  'Hi Atten': 'Atenuación agudos', 'Atten Fr': 'Frec. atenuación', 'Transf': 'Transformador', 'Mid Cut': 'Corte medios',
+  'Lo Speed': 'Vel. lenta', 'Hi Speed': 'Vel. rápida', 'Accel': 'Aceleración', 'Distance': 'Distancia', 'Stop SW': 'Rotor',
+  'Speed SW': 'Velocidad rotor', 'Rise': 'Subida', 'Hi Sv Freq': 'Frec. estante agudos', 'Hi Sv Gain': 'Ganancia estante agudos',
+  'Pattern': 'Patrón', 'Gain T': 'Ganancia T', 'Pan T': 'Panorama T', 'Sw': 'Modo', 'M/St': 'Mono/Estéreo',
+  'Pre Amp': 'Preamplificador', 'Cabinet': 'Caja', 'Peak Red': 'Reducción de picos', 'Lo Contour': 'Contorno graves',
+  'Process': 'Proceso', 'Harmonics': 'Armónicos', 'Shv Gain': 'Ganancia estante', 'Shv Freq': 'Frec. estante', 'Shv Q': 'Q estante',
+  'Stereo Pan': 'Panorama estéreo', 'St Spread': 'Apertura estéreo', 'LMFSpread': 'Apertura graves-medios',
+  'Cntr Dist': 'Distorsión centro', 'In ST/MS': 'Entrada ST/MS', 'Out ST/MS': 'Salida ST/MS', 'Mod Spin': 'Giro modulación',
+  'ERLevel L': 'Nivel refl. L', 'ERLevel R': 'Nivel refl. R', 'Solo Bd': 'Solo banda', 'SBCOn': 'SBC On', 'XOSpc': 'Separación de cruces',
+  'Slope': 'Pendiente', 'Meter Sel': 'Medidor', 'Thr Trim': 'Ajuste umbral', 'Gain Trim': 'Ajuste ganancia', 'Bd Lock': 'Bloqueo banda',
+  'Oct1A': 'Octava −1 A', 'Oct2A': 'Octava −2 A', 'Oct1B': 'Octava −1 B', 'Oct2B': 'Octava −2 B', 'Lo Atten A': 'Atenuación graves A',
 }
 
 def humano(n):
@@ -151,6 +165,8 @@ def humano(n):
   s = re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', n)
   s = re.sub(r'\bE R\b', 'ER', s).replace('Echo Fb', 'Echo Fb').replace('Lo Cut', 'Lo Cut')
   s = re.sub(r'\s+', ' ', s)
+  m = re.match(r'^Band(\d)(Thr Trim|Gain Trim|Bd Lock)$', s)
+  if m: return 'Banda %s: %s' % (m.group(1), {'Thr Trim': 'ajuste umbral', 'Gain Trim': 'ajuste ganancia', 'Bd Lock': 'bloqueo'}[m.group(2)]) + suf
   return PAL.get(s, s) + suf
 
 GEQ = ["20", "25", "31.5", "40", "50", "63", "80", "100", "125", "160", "200", "250", "315", "400", "500", "630", "800",
@@ -182,7 +198,7 @@ for i, e in enumerate(fx):
   out.append({'id': tipos[str(i)]['abbr'], 'n': NOMBRES[i], 'p': lista})
 
 FAM = [["Reverberación", 0, 9], ["Retardo", 10, 12], ["Modulación", 13, 20], ["Combinados", 21, 26],
-       ["Ecualizadores", 27, 36], ["Dinámica", 37, 47], ["Color y otros", 48, 60]]
+       ["Ecualizadores y de-esser", 27, 36], ["Dinámica", 37, 47], ["Color y otros", 48, 60]]
 
 cab = '''// Efectos de la XR18: los 61 tipos de /fx/N/type (en orden) y los parámetros /fx/N/par/01..64 de cada uno.
 // ARCHIVO GENERADO: no editar a mano.
@@ -251,7 +267,7 @@ js = cab + '''(function (raiz, crear) {
     if (p[5] === 'i') return String(Math.round(x));
     if (p[1] === 0 && p[2] === 1 && p[3] === 0) return Math.round(x * 100) + ' %'; // genérico
     const v = valor(p, x), u = p[4];
-    if (u === 'Hz') return v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 1 : 2) + ' kHz' : Math.round(v) + ' Hz';
+    if (u === 'Hz') return v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 1 : 2) + ' kHz' : v < 10 ? v.toFixed(2) + ' Hz' : Math.round(v) + ' Hz';
     const t = v.toFixed(decimales(p, v));
     return (u === 'dB' && v > 0 ? '+' : '') + t + (u ? ' ' + u : '');
   }

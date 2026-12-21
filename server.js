@@ -299,11 +299,14 @@ let rtaDirty = false;
 let rtaCanal = 0;
 // Niveles de las 16 salidas Ultranet (/meters/5), solo mientras alguien tiene abierta la página de ruteo.
 let ultranetUntil = 0, ultranet = [], ultranetDirty = false;
+// Medidores de los efectos (/meters/3: por FX, 2 de entrada, 10 internos y 2 de salida), solo con el editor de efectos abierto.
+let fxMetUntil = 0, fxMet = [], fxMetDirty = false;
 
 function subscribeMeters() {
   sendNow('/meters', [{ type: 's', value: '/meters/1' }]);
   if (Date.now() < rtaUntil) sendNow('/meters', [{ type: 's', value: '/meters/4' }]);
   if (Date.now() < ultranetUntil) sendNow('/meters', [{ type: 's', value: '/meters/5' }]);
+  if (Date.now() < fxMetUntil) sendNow('/meters', [{ type: 's', value: '/meters/3' }]);
 }
 
 udp.on('message', (buf, rinfo) => {
@@ -337,6 +340,7 @@ udp.on('message', (buf, rinfo) => {
     ultranetDirty = true;
     return;
   }
+  if (msg.address === '/meters/3' && msg.args[0]?.type === 'b') { fxMet = parseMeterBlob(msg.args[0].value); fxMetDirty = true; return; }
   if (msg.address === '/meters/4' && msg.args[0]?.type === 'b') {
     rta = parseMeterBlob(msg.args[0].value); rtaDirty = true;
     if (!usbStop && rta.length) { feed(A.toGrid(rta), 'rta'); detectar(rta, null); }
@@ -438,6 +442,7 @@ setInterval(() => {
   if (meterDirty && clients.size) { meterDirty = false; broadcast('meters', meters.map((v) => Math.round(v * 2) / 2)); }
   if (rtaDirty && Date.now() < rtaUntil) { rtaDirty = false; broadcast('rta', rta.map((v) => Math.round(v)), true); }
   if (ultranetDirty && Date.now() < ultranetUntil) { ultranetDirty = false; broadcast('ultranet', ultranet.map((v) => Math.round(v * 2) / 2), true); }
+  if (fxMetDirty && Date.now() < fxMetUntil) { fxMetDirty = false; broadcast('fxmeters', fxMet.map((v) => Math.round(v * 2) / 2), true); }
 }, 80);
 
 function statusPayload() {
@@ -1137,6 +1142,16 @@ const server = http.createServer((req, res) => {
     if (!pinOk(req)) { res.writeHead(403).end(); return; }
     const apagado = Date.now() >= ultranetUntil;
     ultranetUntil = Date.now() + 6000;
+    if (apagado) subscribeMeters();
+    res.writeHead(204).end();
+    return;
+  }
+
+  // Editor de efectos abierto: pide los medidores de los FX unos segundos (el editor lo renueva).
+  if (url.pathname === '/api/fxmedidores' && req.method === 'POST') {
+    if (!pinOk(req)) { res.writeHead(403).end(); return; }
+    const apagado = Date.now() >= fxMetUntil;
+    fxMetUntil = Date.now() + 6000;
     if (apagado) subscribeMeters();
     res.writeHead(204).end();
     return;

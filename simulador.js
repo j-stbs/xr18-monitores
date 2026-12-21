@@ -213,12 +213,27 @@ setInterval(() => {
   }
   for (let i = 0; i < 18; i++) m5.push(-128);
   m5.push(m1[36], m1[37]);
+  // /meters/3: por cada FX, 2 de entrada, 10 internos y 2 de salida. La entrada es el envío (o el canal
+  // donde está insertado); en los de dinámica, el primer interno simula la reducción de ganancia.
+  const m3 = [];
+  for (let f = 1; f <= 4; f++) {
+    let ent = m1[31 + f];
+    for (let c = 1; c <= 16; c++) {
+      const sel = s[`/ch/${pad2(c)}/insert/sel`]?.value;
+      if (s[`/ch/${pad2(c)}/insert/on`]?.value && (sel === 2 * f - 1 || sel === 2 * f)) ent = m1[c - 1];
+    }
+    const dyn = FX.familia(s[`/fx/${f}/type`]?.value) === 'Dinámica';
+    const gr = dyn && ent > -30 ? Math.min(12, (ent + 30) * 0.5) : 0;
+    const sal = ent > -120 ? ent - gr - (dyn ? 0 : 8) : -128;
+    m3.push(ent, ent, -gr, ...Array(9).fill(0), sal, sal);
+  }
   const now = Date.now();
   for (const [k, ts] of meterSubs) {
     if (now - ts > 10000) { meterSubs.delete(k); continue; }
     const [addr, which] = k.split('|');
     const [ip, port] = addr.split(':');
     if (which === '/meters/1') sock.send(oscMessage('/meters/1', [{ type: 'b', value: blob(m1) }]), +port, ip);
+    if (which === '/meters/3') sock.send(oscMessage('/meters/3', [{ type: 'b', value: blob(m3) }]), +port, ip);
     if (which === '/meters/4') sock.send(oscMessage('/meters/4', [{ type: 'b', value: blob(rta) }]), +port, ip);
     if (which === '/meters/5') sock.send(oscMessage('/meters/5', [{ type: 'b', value: blob(m5) }]), +port, ip);
   }
