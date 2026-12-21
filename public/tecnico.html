@@ -96,6 +96,25 @@
   .band h3 { margin: 0; font-size: 14px; color: var(--bc); }
   .note { color: var(--muted); font-size: 12px; margin: 0; }
   .note.err { color: var(--mute); font-weight: 600; }
+  .note.warn { color: var(--solo); font-weight: 600; font-size: 13px; }
+  h4.sub { margin: 6px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  /* Ecualizador gráfico de 31 bandas: barras verticales desde 0 dB */
+  .geq { display: grid; grid-template-columns: repeat(31, minmax(22px, 1fr)); gap: 3px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+  .gq { display: grid; justify-items: center; gap: 4px; font-size: 10px; color: var(--muted); }
+  .gq output { font-size: 10px; font-variant-numeric: tabular-nums; color: var(--text); min-height: 1.2em; }
+  .gt { position: relative; width: 100%; height: 190px; border-radius: 8px; background: var(--slot); touch-action: none; cursor: ns-resize; }
+  .gt::before { content: ""; position: absolute; left: 3px; right: 3px; top: 50%; height: 1px; background: var(--line); }
+  .gt i { position: absolute; left: 30%; right: 30%; background: var(--acc); border-radius: 3px; }
+  .gt i.neg { background: #33b8ff; }
+  .gt b { position: absolute; left: 8%; right: 8%; height: 8px; margin-bottom: -4px; border-radius: 4px; background: var(--cap1); box-shadow: 0 1px 3px rgba(0,0,0,.35); }
+  .gt.drag b { box-shadow: 0 0 0 2px var(--acc); }
+  /* Efectos */
+  .fxtipo { font-weight: 700; }
+  .fxp { grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); column-gap: 20px; }
+  .fxp .prm { grid-template-columns: 130px minmax(0, 1fr) 86px; }
+  .fxp .sel-row { grid-template-columns: 130px minmax(0, 1fr); }
+  .fxp > .tg { justify-self: start; }
+  @media (max-width: 700px) { .fxp .prm { grid-template-columns: 110px minmax(0, 1fr) 76px; } .fxp .sel-row { grid-template-columns: 110px minmax(0, 1fr); } .geq { grid-template-columns: repeat(31, 26px); } }
   /* Analizador */
   .reschips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .reslabel { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin-right: 4px; }
@@ -337,6 +356,7 @@
 <script src="comun.js"></script>
 <script src="aviso-version.js"></script>
 <script src="ultranet.js"></script>
+<script src="efectos.js"></script>
 <script src="tecnico.js"></script>
 </body>
 </html>

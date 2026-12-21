@@ -14,6 +14,7 @@ const usb = require('./usb');
 const FB = require('./acoples');
 const upd = require('./actualizar');
 const UN = require('./public/ultranet.js'); // ruteo Ultranet (salidas P16 / DN4816-O)
+const FX = require('./public/efectos.js');   // tipos de efecto y sus parámetros
 
 // Últimas líneas del registro, para la vista del servidor (/servidor).
 const REGISTRO = [];
@@ -134,20 +135,33 @@ const TECNICO = [
   /^\/dca\/[1-4]\/(on|fader|config\/(name|color))$/,
   /^\/config\/mute\/[1-4]$/,
   /^\/routing\/p16\/(0[1-9]|1[0-6])\/(src|pos)$/,     // ruteo Ultranet (salidas de la DN4816-O)
+  // Procesado de las salidas (Main LR y buses): modo de EQ, GEQ de 31 bandas, compresor completo e inserción.
+  /^\/(lr|bus\/[1-6])\/(eq\/mode|geq\/[0-9k.]+|dyn\/filter\/(on|type|f)|insert\/(on|sel))$/,
+  /^\/ch\/(0[1-9]|1[0-6])\/(dyn\/filter\/(on|type|f)|insert\/(on|sel))$/, // canales: filtro lateral e inserción
+  /^\/fx\/[1-4]\/(type|par\/(0[1-9]|[1-5]\d|6[0-4]))$/,                   // efectos: tipo y parámetros
 ];
 const techCanWrite = (addr) => TECNICO.some((re) => re.test(addr));
 
 // Tipo OSC de cada dirección: el que nos dio la consola o, si no, por patrón.
 const types = {};
-const INT_RE = /\/(on|color|mode|type|ratio|phantom|invert|hpon|lr|auto|src|pos|\d\d)$|^\/config\/buslink\/|\/grp\/(dca|mute)$|^\/config\/mute\/\d$/;
+const INT_RE = /\/(on|color|mode|type|ratio|phantom|invert|hpon|lr|auto|src|pos|det|env|keysrc|sel|\d\d)$|^\/config\/buslink\/|\/grp\/(dca|mute)$|^\/config\/mute\/\d$/;
+const FX_PAR = /^\/fx\/([1-4])\/par\/(\d\d)$/;
+const fxTipo = {}; // efecto -> tipo cargado (lo actualiza setState)
 function typeOf(addr) {
   if (types[addr]) return types[addr];
+  // Parámetros de efecto: depende del tipo de efecto cargado (public/efectos.js). Al cambiar de efecto se olvida
+  // el tipo que dio la consola y se vuelven a pedir.
+  const fp = FX_PAR.exec(addr);
+  if (fp) return FX.tipoOsc(fxTipo[fp[1]], Number(fp[2])) || 'f';
+  if (addr.includes('/geq/')) return 'f';
   if (addr.endsWith('/name')) return 's';
   return INT_RE.test(addr) && !addr.endsWith('/level') ? 'i' : 'f';
 }
 
 // ---- Consultas iniciales
 
+// Compresor de las salidas (igual que el de los canales, con todos sus parámetros).
+const DYN_SALIDA = ['on', 'mode', 'det', 'env', 'thr', 'ratio', 'knee', 'mgain', 'attack', 'hold', 'release', 'keysrc', 'mix', 'auto', 'filter/on', 'filter/type', 'filter/f'];
 function allQueryAddresses() {
   const list = [];
   for (const s of STRIPS) {
@@ -171,7 +185,14 @@ function allQueryAddresses() {
   }
   for (const b of ['/lr', ...BUSES.map((n) => '/bus/' + n)]) {
     list.push(b + '/eq/on', ...[1, 2, 3, 4, 5, 6].flatMap((n) => ['type', 'f', 'g', 'q'].map((k) => `${b}/eq/${n}/${k}`)));
+    list.push(b + '/eq/mode', ...FX.GEQ_BANDAS.map((f) => `${b}/geq/${f}`), ...DYN_SALIDA.map((k) => `${b}/dyn/${k}`), b + '/insert/on', b + '/insert/sel');
   }
+  for (let c = 1; c <= 16; c++) {
+    const b = '/ch/' + pad2(c);
+    list.push(...['mode', 'det', 'env', 'hold', 'keysrc', 'filter/on', 'filter/type', 'filter/f'].map((k) => `${b}/dyn/${k}`), b + '/insert/on', b + '/insert/sel');
+  }
+  // Efectos: tipo y los 64 parámetros de cada uno (cada efecto usa los primeros).
+  for (const f of FXS) list.push(`/fx/${f}/type`, ...Array.from({ length: FX.PARAMS }, (_, i) => `/fx/${f}/par/${pad2(i + 1)}`));
   // DCA y grupos de mute de la consola
   for (const d of [1, 2, 3, 4]) list.push(`/dca/${d}/on`, `/dca/${d}/fader`, `/dca/${d}/config/name`, `/dca/${d}/config/color`, `/config/mute/${d}`);
   for (let c = 1; c <= 16; c++) list.push(`/ch/${pad2(c)}/grp/dca`, `/ch/${pad2(c)}/grp/mute`);
@@ -183,7 +204,8 @@ function allQueryAddresses() {
 
 // Para herramientas/probar-consola.js: la lista de direcciones que lee la app, con el tipo que usaría al escribir.
 if (process.argv.includes('--direcciones')) {
-  process.stdout.write(JSON.stringify({ direcciones: allQueryAddresses().map((a) => [a, typeOf(a)]), escribibles: allQueryAddresses().filter(techCanWrite) }));
+  // Síncrono: con process.stdout.write y exit, por una tubería se cortaba a los 64 KB.
+  fs.writeSync(1, JSON.stringify({ direcciones: allQueryAddresses().map((a) => [a, typeOf(a)]), escribibles: allQueryAddresses().filter(techCanWrite) }));
   process.exit(0);
 }
 
@@ -379,10 +401,24 @@ let flushTimer = null;
 
 function setState(address, value) {
   if (state[address] === value) return;
+  const ft = /^\/fx\/([1-4])\/type$/.exec(address);
+  if (ft) { const antes = state[address]; fxTipo[ft[1]] = value; if (antes !== undefined) fxCambiado(ft[1]); }
   if (address.endsWith('/mix/fader')) fbdFader(address);
   state[address] = value;
   pending[address] = value;
   if (!flushTimer) flushTimer = setTimeout(flush, 40);
+}
+
+// Al cambiar el tipo de un efecto (desde la app o desde otra app), la consola carga sus valores por defecto y los
+// parámetros cambian de significado (y algunos de tipo OSC): se olvida su tipo y se vuelven a pedir.
+const fxTimers = {};
+function fxCambiado(n) {
+  for (let p = 1; p <= FX.PARAMS; p++) delete types[`/fx/${n}/par/${pad2(p)}`];
+  clearTimeout(fxTimers[n]);
+  fxTimers[n] = setTimeout(() => {
+    if (!connected) return;
+    for (let p = 1; p <= FX.PARAMS; p++) enqueue(`/fx/${n}/par/${pad2(p)}`);
+  }, 500);
 }
 
 function flush() {
@@ -871,7 +907,8 @@ const PARTES = {
   main: 'Main LR: faders, mutes, panorama y envíos a FX',
   monitores: 'Mezclas de monitores (envíos y masters de buses)',
   procesado: 'Procesado de canales (HPF, gate, compresor, EQ)',
-  salidas: 'EQ de las salidas (Main y buses, incluye muescas)',
+  salidas: 'Procesado de las salidas (Main y buses: EQ, GEQ, compresor e inserción; incluye muescas)',
+  efectos: 'Efectos (tipo y ajustes de FX 1-4)',
   entrada: 'Ganancia y 48V',
   ruteo: 'Ruteo Ultranet (salidas P16 / DN4816-O)',
   app: 'Grupos y EQ 1 / EQ 2 de la app',
@@ -880,8 +917,9 @@ function parteDe(a) {
   if (/\/config\/(name|color)$/.test(a)) return 'nombres';
   if (a.startsWith('/headamp/')) return 'entrada';
   if (a.startsWith('/routing/')) return 'ruteo';
-  if (/^\/ch\/\d\d\/(preamp|gate|dyn|eq)\//.test(a)) return 'procesado';
-  if (/^\/(lr|bus\/\d)\/eq\//.test(a)) return 'salidas';
+  if (/^\/ch\/\d\d\/(preamp|gate|dyn|eq|insert)\//.test(a)) return 'procesado';
+  if (/^\/(lr|bus\/\d)\/(eq|geq|dyn|insert)\//.test(a)) return 'salidas';
+  if (a.startsWith('/fx/')) return 'efectos';
   if (a.startsWith('/config/buslink/') || /\/mix\/0[1-6]\/(level|pan)$/.test(a) || /^\/bus\/\d\/mix\//.test(a)) return 'monitores';
   return 'main';
 }
@@ -1007,8 +1045,10 @@ async function comprobarCarga(nombre, cambios) {
 function cargarEscena(e, partes) {
   const quiero = new Set(partes);
   const cambios = Object.entries(e.valores).filter(([a]) => quiero.has(parteDe(a)));
-  // Los enlaces de buses primero: cambian cómo se interpretan los envíos.
-  cambios.sort(([a], [b]) => (b.startsWith('/config/') ? 1 : 0) - (a.startsWith('/config/') ? 1 : 0));
+  // Primero los enlaces de buses (cambian cómo se interpretan los envíos) y el tipo de cada efecto (al cambiarlo, la
+  // consola carga sus valores por defecto: los parámetros de la escena van después).
+  const orden = (a) => (a.startsWith('/config/') ? 0 : /^\/fx\/\d\/type$/.test(a) ? 1 : 2);
+  cambios.sort(([a], [b]) => orden(a) - orden(b));
   for (const [a, v] of cambios) writeOsc(a, v);
   cargaEnCurso = cargaEnCurso.then(() => comprobarCarga(e.nombre, cambios)).catch((err) => console.error('Escena:', err.message));
   if (quiero.has('salidas')) { datos.muescas = {}; avisarFbd(); } // las muescas de la escena ya no son "del detector"
@@ -1105,6 +1145,11 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/api/rta' && req.method === 'POST') {
     if (!pinOk(req)) { res.writeHead(403).end(); return; }
     readJson(req, (b) => {
+      // Una salida (EQ de Main LR o de una mezcla): el RTA de la consola en esa salida.
+      if (typeof b?.salida === 'string' && RTA_SALIDAS[b.salida] != null) {
+        if (!fbd.activo) fuenteRTA('o:' + b.salida, RTA_SALIDAS[b.salida], 10000);
+        res.writeHead(204).end(); return;
+      }
       const ch = Number(b?.canal);
       if (!(ch >= 1 && ch <= 16)) { res.writeHead(400).end(); return; }
       analizar(ch, 10000);

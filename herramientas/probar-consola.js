@@ -22,6 +22,7 @@ const readline = require('readline');
 const { spawn, execFileSync } = require('child_process');
 const { oscMessage, parseOsc, parseMeterBlob } = require('../osc');
 const UN = require('../public/ultranet.js');
+const FX = require('../public/efectos.js');
 
 const RAIZ = path.join(__dirname, '..');
 const PUERTO_XR = 10024;
@@ -430,12 +431,24 @@ async function leerTodo() {
   }
   // Tipos: si la app escribe con otro tipo, la consola puede ignorar el cambio.
   const mal = {};
-  for (const a of Object.keys(TIPOS_APP)) if (T[a] && T[a] !== TIPOS_APP[a]) (mal[familia(a)] ||= { consola: T[a], app: TIPOS_APP[a], n: 0 }).n++;
+  // (Los parámetros de efecto dependen del efecto cargado: se comprueban aparte, con la tabla de public/efectos.js.)
+  for (const a of Object.keys(TIPOS_APP)) if (T[a] && T[a] !== TIPOS_APP[a] && !a.includes('/par/')) (mal[familia(a)] ||= { consola: T[a], app: TIPOS_APP[a], n: 0 }).n++;
   crudo.tiposDistintos = mal;
   if (Object.keys(mal).length) {
     res('aviso', 'Tipos distintos entre la consola y la app (la app usa el de la consola una vez leído, pero conviene corregirlo):',
       Object.entries(mal).map(([f, x]) => `${f}: consola '${x.consola}', app '${x.app}' (${x.n})`));
   } else res('ok', 'Los tipos (entero, decimal, texto) coinciden con los que usa la app.');
+
+  // Efectos: ¿la tabla de public/efectos.js coincide con la consola para los efectos que tiene cargados?
+  crudo.efectos = {};
+  for (let f = 1; f <= 4; f++) {
+    const t = V[`/fx/${f}/type`], Tt = FX.TIPOS[t];
+    if (!Tt) { res('aviso', `FX ${f}: tipo ${t ?? '—'} desconocido para la app.`); continue; }
+    const dist = Tt.p.map((p, k) => [k + 1, p, T[`/fx/${f}/par/${pad2(k + 1)}`]]).filter(([, p, tc]) => tc && tc !== p[5]);
+    crudo.efectos[f] = { tipo: t, id: Tt.id, distintos: dist.map(([k, p, tc]) => [k, p[0], p[5], tc]) };
+    res(dist.length ? 'aviso' : 'ok', `FX ${f} (${Tt.n}): ${dist.length ? `${dist.length} de ${Tt.p.length} parámetros con otro tipo en la consola` : `los ${Tt.p.length} parámetros tienen el tipo que espera la app`}.`,
+      dist.slice(0, 6).map(([k, p, tc]) => `par/${pad2(k)} ${p[0]}: app '${p[5]}', consola '${tc}'`));
+  }
 
   V0 = {};
   for (const a of [...lista, '/-stat/rta/source']) if (V[a] !== undefined) V0[a] = V[a];
@@ -682,6 +695,29 @@ function casosEscritura() {
   if (d) { alterna(`/dca/${d}/on`); paso(`/dca/${d}/fader`); }
   const g = [1, 2, 3, 4].find((x) => libre('mute', x - 1));
   if (g) alterna(`/config/mute/${g}`);
+  // Salidas: la EQ gráfica no suena mientras la paramétrica está activa; el compresor y la inserción, si están apagados.
+  for (const base of ['/lr', '/bus/1']) {
+    if (V0[`${base}/eq/mode`] === 0) paso(`${base}/geq/1k`, 0.05);
+    if (V0[`${base}/dyn/on`] === 0) {
+      for (const k of ['thr', 'hold', 'release', 'knee', 'filter/f']) paso(`${base}/dyn/${k}`, 0.05);
+      sig(`${base}/dyn/det`, 2); sig(`${base}/dyn/env`, 2); sig(`${base}/dyn/mode`, 2); sig(`${base}/dyn/keysrc`, 23); sig(`${base}/dyn/filter/type`, 9);
+    }
+    if (V0[`${base}/insert/on`] === 0) sig(`${base}/insert/sel`, 5);
+  }
+  if (TC) {
+    const c = '/ch/' + pad2(TC);
+    sig(c + '/dyn/det', 2); sig(c + '/dyn/env', 2); paso(c + '/dyn/hold'); sig(c + '/dyn/keysrc', 23); paso(c + '/dyn/filter/f');
+    if (V0[c + '/insert/on'] === 0) sig(c + '/insert/sel', 9);
+  }
+  // Efectos: un parámetro decimal y uno entero de un efecto cuyo retorno no suena (el tipo de efecto no se cambia).
+  for (let f = 1; f <= 4; f++) {
+    const Tt = FX.TIPOS[V0[`/fx/${f}/type`]];
+    if (!Tt || Tt.g || Math.max(niveles[16 + 2 * f] ?? -200, niveles[17 + 2 * f] ?? -200) > SILENCIO) continue;
+    const kf = Tt.p.findIndex((p) => p[5] === 'f'), ki = Tt.p.findIndex((p) => p[5] === 'i' && p[1] === 0);
+    if (kf >= 0) paso(`/fx/${f}/par/${pad2(kf + 1)}`, 0.05);
+    if (ki >= 0) { const p = Tt.p[ki]; sig(`/fx/${f}/par/${pad2(ki + 1)}`, p[6] ? FX.OPC[p[6]].length : p[2] + 1); }
+    break;
+  }
   // Ruteo Ultranet: la salida 16 cambia de fuente y de punto un momento.
   sig(UN.dir(UN.SALIDAS, 'src'), UN.FUENTES.length); sig(UN.dir(UN.SALIDAS, 'pos'), UN.PUNTOS.length);
   return { L, d, g };
@@ -1157,7 +1193,9 @@ async function modoRestaurar(archivo) {
   for (const a of lista) T[a] = e.tipos?.[a] || TIPOS_APP[a] || (typeof e.valores[a] === 'string' ? 's' : Number.isInteger(e.valores[a]) ? 'i' : 'f');
   const resp = await preguntar(`Se van a escribir ${lista.length} parámetros de "${e.nombre}" (${e.fecha}), incluidos 48V y ganancias. ¿Seguir? [s/N] `);
   if (!ARGS.si && !['s', 'si', 'sí'].includes(resp)) { res('omitido', 'Cancelado.'); return; }
-  lista.sort((a, b) => (b.startsWith('/config/') ? 1 : 0) - (a.startsWith('/config/') ? 1 : 0));
+  // Primero los enlaces de buses y el tipo de cada efecto (al cambiarlo, la consola carga sus valores por defecto).
+  const orden = (a) => (a.startsWith('/config/') ? 0 : /^\/fx\/\d\/type$/.test(a) ? 1 : 2);
+  lista.sort((a, b) => orden(a) - orden(b));
   const si = await escribirComprobando(lista.map((a) => [a, T[a], e.valores[a]]));
   const mal = si.filter((a) => !iguales(V[a], e.valores[a], 0.002));
   res(mal.length ? 'fallo' : 'ok', `Escritos ${lista.length}; ${si.length - mal.length} comprobados iguales.`, mal.slice(0, 10).map((a) => `${a}: ${fmt(V[a])} (copia ${fmt(e.valores[a])})`));

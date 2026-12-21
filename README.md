@@ -17,7 +17,7 @@ El servidor cuenta como **un solo cliente** para la consola, se conecte quien se
 | **Quien instala** (una vez) | Descarga `XR18Web-Windows-….zip` de *Releases*, lo descomprime y ejecuta **Instalar.cmd**. Pregunta PIN, nombre en la red y token de GitHub. |
 | **El día del servicio** | Enciende la XR18 y el PC. El servidor arranca solo. En la vista del servidor (acceso del escritorio), *Consola* debe decir **Conectada**. |
 | **Músicos** | Se conectan a la Wi-Fi de la consola y abren `mezcla.local/` (o la IP, o el QR). Eligen su mezcla y **arrastran** los faders. ★ fija sus canales arriba. |
-| **Técnico** | `mezcla.local/tecnico` + PIN. Capas LR / Mezclas / FX, páginas de canales y editor de canal (toca el nombre). En *Herramientas*: mensajes, dispositivos, ganancia, historial, escenas, grupos y ruteo Ultranet. También **Acoples**. |
+| **Técnico** | `mezcla.local/tecnico` + PIN. Capas LR / Mezclas / FX, páginas de canales y editor de canal (toca el nombre). En *Herramientas*: mensajes, dispositivos, ganancia, historial, escenas, grupos, salidas, efectos y ruteo Ultranet. También **Acoples**. |
 | **Actualizar** | Cuando aparece «Nueva versión disponible en GitHub», pulsa *Actualizar ahora* fuera del servicio. Si la versión nueva falla, vuelve sola a la anterior. |
 
 El resto de este README es la referencia técnica.
@@ -105,10 +105,21 @@ El resto de este README es la referencia técnica.
 - **Toca el nombre de un canal** para abrir su panel:
   - Entrada: ganancia, 48V, polaridad, HPF.
   - Entrada: medidor grande de nivel para ajustar la ganancia (zona recomendada de picos: −18 a −6 dB).
-  - Gate y compresor, con gráfica de transferencia y el nivel en vivo.
+  - Gate y compresor, con gráfica de transferencia y el nivel en vivo. El compresor tiene todo lo de la consola:
+    detección, envolvente, hold, señal de control (sidechain) con su filtro e inserción de un efecto (FX 1A–4B).
   - EQ de 4 bandas con curva (arrastra los puntos) y **RTA** del canal superpuesto.
   - Nombre y color del canal (se guardan en la consola).
-- Toca el nombre de un bus o FX para renombrarlo y cambiar su color.
+- **Editor de salidas** (toca el nombre de una mezcla o de Main LR, o *Herramientas → Salidas*): nombre y color,
+  fader y medidor, y tres pestañas:
+  - EQ: paramétrica de 6 bandas con curva, analizador (RTA de esa salida) y las muescas del detector de acoples;
+    o gráfica / TrueEQ de 31 bandas (`/eq/mode`, `/geq/20…20k`).
+  - Compresor completo, como en los canales.
+  - Inserción de un efecto (FX 1–4) en la salida, por ejemplo un GEQ o un limitador.
+- **Editor de efectos** (toca un retorno o un envío de FX, o *Herramientas → Efectos*): FX 1–4 con el tipo
+  (los 61 de la XR18, agrupados) y sus ajustes con nombre y unidades, el envío (master) y el retorno. Para los GEQ,
+  barras de 31 bandas. Avisa si el efecto está insertado en un canal o una salida. La tabla de tipos está en
+  `public/efectos.js`, generada con `herramientas/generar-efectos.py` a partir de datos públicos (créditos en el
+  archivo); `npm run probar` comprueba con la consola los tipos de cada parámetro.
 - **Grupos**: crea y nombra grupos (Batería, Voces…) y asigna canales. Se guardan en `datos.json`
   y los ven también los músicos.
 - La app usa siempre el modo oscuro (mejor en escenario).
@@ -140,7 +151,7 @@ Además:
 
 Botón **Escenas**: guarda la escena actual con un nombre, la descarga como archivo (`.xr18.json`), sube un archivo
 descargado antes y la carga en la consola. Al cargar eliges qué partes aplicar: nombres y colores, Main LR,
-mezclas de monitores, procesado de canales, EQ de salidas, ganancia y 48V (desmarcado por defecto) y los grupos y
+mezclas de monitores, procesado de canales, procesado de las salidas (EQ, GEQ, compresor e inserción), efectos, ganancia y 48V (desmarcado por defecto) y los grupos y
 EQ 1/EQ 2 de la app. Antes de cargar se guarda sola una copia "Antes de cargar…" para poder volver atrás (se conservan las 5 más recientes; las escenas guardadas a mano no se borran).
 Las escenas viven en la carpeta `escenas/` junto al servidor (o `XR_ESCENAS`). Son de esta app: no son los
 snapshots internos de la XR18 ni los `.scn` de X AIR Edit.
@@ -245,13 +256,14 @@ npm run probar -- --solo-lectura
 Pasos de la prueba:
 
 1. Busca la consola y mide la latencia.
-2. Lee los ~1300 parámetros que usa la app, comprueba sus tipos y guarda una copia.
+2. Lee los ~2100 parámetros que usa la app, comprueba sus tipos (también los de cada efecto según su tipo) y guarda una copia.
 3. Comprueba los medidores y el RTA.
 4. Arranca un servidor de prueba (`mezcla-prueba.local`) y comprueba que conecta y que el mDNS responde.
 
 En modo completo, además:
 
-1. Escribe desde la app un parámetro de cada tipo y comprueba que llega.
+1. Escribe desde la app un parámetro de cada tipo y comprueba que llega (también GEQ, compresor e inserción de
+   las salidas y un ajuste de un efecto cuyo retorno está en silencio; nunca cambia el tipo de efecto).
 2. Guarda y carga una escena por UDP y comprueba que no se pierde nada.
 3. Prueba el asistente y el detector de acoples.
 4. Con música:

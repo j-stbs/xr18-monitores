@@ -73,7 +73,7 @@
     const root = XR.strip({
       name: XR.stripName(s), sub, color: XR.stripColor(s), addr, panAddr, meter: s.meter,
       muteAddr: s.base + '/mix/on', muteMode: 'button', soloAddr: SOLO.strip(s), alerta: true,
-      onScribble: () => (s.kind === 'ch' ? openChannel(s) : openRename(s.base, XR.stripName(s))),
+      onScribble: () => (s.kind === 'ch' ? openChannel(s) : /^fx\d$/.test(s.id) ? openFx(Number(s.id.slice(2))) : openRename(s.base, XR.stripName(s))),
     });
     if (s.kind === 'ch') {
       // Silenciado por un grupo de mute activo: se marca aunque su propio M esté apagado.
@@ -88,13 +88,13 @@
     name: XR.busName(b), sub: master ? 'Master' : null, color: S.state[`/bus/${b}/config/color`] ?? 0,
     addr: `/bus/${b}/mix/fader`, meter: S.meterMap.bus[b - 1], master,
     muteAddr: `/bus/${b}/mix/on`, muteMode: 'button', soloAddr: SOLO.bus(b), alerta: true,
-    onScribble: () => openRename(`/bus/${b}`, XR.busName(b)),
+    onScribble: () => openSalida(`/bus/${b}`),
   });
   const fxStrip = (f, master) => XR.strip({
     name: fxName(f), sub: master ? 'Master' : null, color: S.state[`/fxsend/${f}/config/color`] ?? 0,
     addr: `/fxsend/${f}/mix/fader`, meter: S.meterMap.fxsend[f - 1], master,
     muteAddr: `/fxsend/${f}/mix/on`, muteMode: 'button', soloAddr: SOLO.fxsend(f), alerta: true,
-    onScribble: () => openRename(`/fxsend/${f}`, fxName(f)),
+    onScribble: () => openFx(f),
   });
 
   // DCA de la consola: un fader que sube/baja varios canales a la vez (sin medidor propio).
@@ -143,11 +143,12 @@
       masters.append(XR.strip({
         name: 'Main LR', sub: 'Master', color: 7, addr: '/lr/mix/fader', meter: S.meterMap.lr, master: true,
         panAddr: '/lr/mix/pan', muteAddr: '/lr/mix/on', muteMode: 'button', soloAddr: SOLO.lr, alerta: true,
+        onScribble: () => openSalida('/lr'),
       }));
     } else if (kind === 'b') masters.append(busStrip(n, true));
     else masters.append(fxStrip(n, true));
     XR.paged(main, 't' + layer, groups, masters, { extra: muteBar() });
-    if ($('chDlg').open && current) openChannel(current, currentTab);
+    if ($('chDlg').open) reabrir?.();
   }
 
   $('layer').onchange = (e) => { layer = e.target.value; localStorage.setItem('tec-layer', layer); render(); };
@@ -311,7 +312,7 @@
     curve(S.state, eqOn ? C('--g-curve') : C('--g-label'), 2, opts.propuesta ? [5, 4] : null);
     if (opts.propuesta) curve(opts.propuesta, C('--acc'), 3);
     // Puntos de banda
-    const bands = eqBands(b);
+    const bands = eqBands(b, S.state, nb);
     if (!opts.sinPuntos) for (const k of bands) {
       const x = fx(k.f, w), y = k.type === 0 || k.type === 5 ? yOf(0) : yOf(k.g);
       g.beginPath(); g.arc(x, y, 11, 0, Math.PI * 2); g.fillStyle = BAND_COLORS[k.n - 1]; g.globalAlpha = eqOn ? 1 : 0.4; g.fill(); g.globalAlpha = 1;
@@ -374,6 +375,7 @@
 
   // ---------------------------------------------------------------- Panel de canal
   let current = null, currentTab = 'eq', redraw = null, rtaTimer = null, asisPaint = null;
+  let reabrir = null; // vuelve a pintar el editor abierto (canal, salida o efecto) tras un cambio de estructura
   const asisSel = {};
   const asisEq = {}; // canal -> EQ (1 o 2) en la que aplicar la propuesta
   // Claridad de la sala por octava (diferencia entre la voz y lo que queda entre palabras) y reverberación aproximada.
@@ -431,8 +433,10 @@
   }
   document.addEventListener('keydown', (e) => {
     if (!$('chDlg').open || e.target.closest('input, select, textarea')) return;
-    if (e.key === 'ArrowLeft') { e.preventDefault(); stepChannel(-1); }
-    if (e.key === 'ArrowRight') { e.preventDefault(); stepChannel(1); }
+    const d = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+    if (!d) return;
+    e.preventDefault();
+    if (current) stepChannel(d); else if (salidaActual) stepSalida(d); else if (fxActual) openFx(((fxActual - 1 + d + 4) % 4) + 1);
   });
 
   // Barra inferior con todos los canales: cambiar de canal sin cerrar el editor (se queda en la misma pestaña).
@@ -464,6 +468,7 @@
 
   function openChannel(s, tab = currentTab) {
     current = s; currentTab = tab;
+    reabrir = () => openChannel(current, currentTab);
     const dlg = $('chDlg');
     const b = s.base, num = s.id.slice(2);
     dlg.innerHTML = '';
@@ -573,14 +578,17 @@
     } else if (tab === 'dyn') {
       const cv = el('canvas', 'graph');
       body.append(el('div', 'two'));
-      body.firstChild.append(cv, box(
-        rowOf(toggle('Comp ON', b + '/dyn/on'), toggle('Auto', b + '/dyn/auto')),
-        param('Umbral', b + '/dyn/thr', lin(-60, 0), dbf),
-        choice('Ratio', b + '/dyn/ratio', RATIOS.map((r) => r + ':1')),
-        param('Knee', b + '/dyn/knee', lin(0, 5), (v) => v.toFixed(1)), param('Ganancia', b + '/dyn/mgain', lin(0, 24), dbf),
-        param('Ataque', b + '/dyn/attack', lin(0, 120), ms), param('Release', b + '/dyn/release', logm(5, 4000), ms),
-        param('Mezcla', b + '/dyn/mix', lin(0, 100), (v) => Math.round(v) + ' %'),
-      ));
+      const dyn = dynBox(b);
+      // Inserción de un efecto en el canal (de-esser, compresor de válvulas…): FxNA / FxNB son las dos mitades del FX N.
+      const opts = ['Ninguno'];
+      for (const f of [1, 2, 3, 4]) for (const lado of ['A', 'B']) opts.push(`FX ${f}${lado} · ${XREfectos.nombre(S.state[`/fx/${f}/type`])}`);
+      const abrir = el('button', '', 'Abrir el efecto');
+      abrir.type = 'button';
+      abrir.onclick = () => { const v = S.state[b + '/insert/sel'] || 0; if (v) openFx(Math.ceil(v / 2)); };
+      dyn.append(el('h4', 'sub', 'Inserción de efecto'), rowOf(toggle('Inserción ON', b + '/insert/on')),
+        choice('Efecto', b + '/insert/sel', opts), rowOf(abrir),
+        el('p', 'note', 'A y B son las dos mitades del efecto: con un efecto doble (dos mitades independientes) cada canal usa la suya. Un efecto insertado ya no sirve como envío.'));
+      body.firstChild.append(cv, dyn);
       redraw = () => drawTransfer(cv, 'dyn', b, s.meter);
     } else if (tab === 'eq') {
       const ch = Number(num);
@@ -776,7 +784,271 @@
     requestAnimationFrame(() => redraw?.());
   }
 
-  $('chDlg').addEventListener('close', () => { current = null; redraw = null; asisPaint = null; barPaint = null; clearInterval(rtaTimer); S.rta = []; });
+  // ---------------------------------------------------------------- Compresor (canales y salidas)
+  const DYN_FILTROS = ['LC6', 'LC12', 'HC6', 'HC12', '1.0', '2.0', '3.0', '5.0', '10.0'];
+  const claveNombres = () => ['Propia',
+    ...Array.from({ length: 16 }, (_, i) => `Canal ${i + 1}${S.state[`/ch/${pad2(i + 1)}/config/name`] ? ' · ' + S.state[`/ch/${pad2(i + 1)}/config/name`] : ''}`),
+    ...[1, 2, 3, 4, 5, 6].map((n) => `Bus ${n} · ${XR.busName(n)}`)];
+  function dynBox(b) {
+    return box(
+      rowOf(toggle('Comp ON', b + '/dyn/on'), toggle('Auto', b + '/dyn/auto')),
+      choice('Modo', b + '/dyn/mode', ['Compresor', 'Expansor']),
+      param('Umbral', b + '/dyn/thr', lin(-60, 0), dbf),
+      choice('Ratio', b + '/dyn/ratio', RATIOS.map((r) => r + ':1')),
+      param('Knee', b + '/dyn/knee', lin(0, 5), (v) => v.toFixed(1)), param('Ganancia', b + '/dyn/mgain', lin(0, 24), dbf),
+      param('Ataque', b + '/dyn/attack', lin(0, 120), ms), param('Hold', b + '/dyn/hold', logm(0.02, 2000), ms),
+      param('Release', b + '/dyn/release', logm(5, 4000), ms),
+      param('Mezcla', b + '/dyn/mix', lin(0, 100), (v) => Math.round(v) + ' %'),
+      choice('Detección', b + '/dyn/det', ['Pico', 'RMS']), choice('Envolvente', b + '/dyn/env', ['Lineal', 'Logarítmica']),
+      el('h4', 'sub', 'Señal de control (sidechain)'),
+      choice('Fuente', b + '/dyn/keysrc', claveNombres()),
+      rowOf(toggle('Filtro', b + '/dyn/filter/on')),
+      choice('Tipo', b + '/dyn/filter/type', DYN_FILTROS),
+      param('Frecuencia', b + '/dyn/filter/f', logm(20, 20000), hz),
+    );
+  }
+
+  // ---------------------------------------------------------------- Ecualizador gráfico (31 bandas)
+  // addrs: 31 direcciones (−15..+15 dB, 0..1). Barras verticales: se arrastran (tocar no cambia nada).
+  function geqBox(addrs, etiquetas) {
+    const g = el('div', 'geq');
+    addrs.forEach((a, i) => {
+      const col = el('div', 'gq'), val = el('output'), tr = el('div', 'gt'), fill = el('i'), cap = el('b');
+      tr.append(fill, cap);
+      col.append(val, tr, el('span', '', etiquetas[i]));
+      XR.bindDrag(tr, a, { axis: 'y', def: 0.5, pad: 0 });
+      tr.ondblclick = () => XR.send(a, 0.5);
+      tr.title = 'Arrastra arriba o abajo · doble clic: 0 dB';
+      XR.watch(a, () => {
+        const f = S.state[a] ?? 0.5, d = f * 30 - 15;
+        fill.style.bottom = Math.min(f, 0.5) * 100 + '%';
+        fill.style.height = Math.abs(f - 0.5) * 100 + '%';
+        fill.classList.toggle('neg', f < 0.5);
+        cap.style.bottom = f * 100 + '%';
+        val.textContent = Math.abs(d) < 0.25 ? '0' : (d > 0 ? '+' : '') + d.toFixed(1);
+      });
+      g.append(col);
+    });
+    return g;
+  }
+  const geqEtiqueta = (f) => f.replace('k', 'k').replace('31.5', '31');
+
+  // ---------------------------------------------------------------- Editor de salidas (Main LR y buses)
+  let salidaActual = null, salidaTab = 'eq';
+  const SALIDAS = ['/lr', '/bus/1', '/bus/2', '/bus/3', '/bus/4', '/bus/5', '/bus/6'];
+  const salidaNum = (b) => (b === '/lr' ? 0 : Number(b.slice(5)));
+  const salidaNombre = (b) => (b === '/lr' ? 'Main LR' : XR.busName(salidaNum(b)));
+  const insercionDe = (b) => (S.state[b + '/insert/on'] ? S.state[b + '/insert/sel'] || 0 : 0);
+  function stepSalida(d) {
+    const i = SALIDAS.indexOf(salidaActual);
+    openSalida(SALIDAS[(i + d + SALIDAS.length) % SALIDAS.length], salidaTab);
+  }
+  function openSalida(b, tab = salidaTab) {
+    current = null; fxActual = null; salidaActual = b; salidaTab = tab;
+    reabrir = () => openSalida(salidaActual, salidaTab);
+    const dlg = $('chDlg'), n = salidaNum(b);
+    dlg.innerHTML = '';
+    S.rta = [];
+    const head = el('div', 'chhead');
+    const close = el('button', 'step x', '✕');
+    close.type = 'button'; close.title = 'Cerrar (Esc)'; close.onclick = () => dlg.close();
+    const prev = el('button', 'step', '‹'), next = el('button', 'step', '›');
+    prev.type = next.type = 'button'; prev.title = 'Salida anterior (←)'; next.title = 'Salida siguiente (→)';
+    prev.onclick = () => stepSalida(-1); next.onclick = () => stepSalida(1);
+    head.append(prev, el('strong', '', n ? 'Mezcla ' + n : 'Main LR'), next);
+    if (n) head.append(nameInput(b, 'Mezcla ' + n), colorPicker(b));
+    head.append(el('span', 'sp'), close);
+
+    const meter = n ? S.meterMap.bus[n - 1] : S.meterMap.lr;
+    const fopts = {
+      name: salidaNombre(b), sub: n ? 'Mezcla' : 'Master', color: n ? S.state[b + '/config/color'] ?? 0 : 7, addr: b + '/mix/fader', meter,
+      muteAddr: b + '/mix/on', muteMode: 'button', soloAddr: n ? SOLO.bus(n) : SOLO.lr, master: true,
+    };
+    const side = el('aside', 'chside');
+    side.append(XR.strip(fopts));
+    const main = el('div', 'chmain'), rowF = el('div', 'chfader');
+    rowF.append(XR.row({ ...fopts, panAddr: null }));
+    const tabs = el('div', 'tabs'), body = el('div', 'tabbody');
+    const T = { eq: 'EQ', dyn: 'Compresor', ins: 'Inserción' };
+    const PW = { eq: '/eq/on', dyn: '/dyn/on', ins: '/insert/on' };
+    const dots = [];
+    for (const [k, t] of Object.entries(T)) {
+      const bt = el('button', k === tab ? 'sel' : '', t);
+      bt.type = 'button';
+      const d = el('b', 'pw'); bt.append(d); dots.push([d, b + PW[k]]);
+      bt.onclick = () => openSalida(b, k);
+      tabs.append(bt);
+    }
+    main.append(rowF, tabs, body);
+    const wrap = el('div', 'chwrap');
+    wrap.append(side, main);
+    dlg.append(head, wrap);
+    barPaint = () => { for (const [d, a] of dots) d.classList.toggle('on', !!S.state[a]); };
+    redraw = null;
+    clearInterval(rtaTimer);
+
+    if (tab === 'eq') {
+      const modo = S.state[b + '/eq/mode'] ?? 0;
+      const seg = el('div', 'seg');
+      ['Paramétrica (6 bandas)', 'Gráfica (31 bandas)', 'TrueEQ (31 bandas)'].forEach((t, i) => {
+        const bt = el('button', i === modo ? 'sel' : '', t);
+        bt.type = 'button';
+        bt.onclick = () => { if (i !== modo) { XR.send(b + '/eq/mode', i); setTimeout(() => openSalida(b, 'eq'), 50); } };
+        seg.append(bt);
+      });
+      body.append(rowOf(toggle('EQ ON', b + '/eq/on'), seg));
+      if (modo === 0) {
+        const cv = el('canvas', 'graph eq');
+        const rtaBtn = el('button', 'tg' + (rtaOn ? ' on' : ''), 'Analizador');
+        rtaBtn.type = 'button';
+        rtaBtn.onclick = () => { rtaOn = !rtaOn; localStorage.setItem('rta', rtaOn ? '1' : '0'); rtaBtn.classList.toggle('on', rtaOn); if (!rtaOn) S.rta = []; askRta(); };
+        const bands = el('div', 'bands');
+        const sid = n ? 'b' + n : 'lr';
+        const muesca = (k) => S.acoples.salidas?.find((o) => o.id === sid)?.bandas?.find((x) => x.n === k)?.tipo === 'muesca';
+        for (let k = 1; k <= 6; k++) {
+          const bd = el('div', 'band');
+          bd.style.setProperty('--bc', BAND_COLORS[k - 1]);
+          bd.append(el('h3', '', 'Banda ' + k + (muesca(k) ? ' · muesca del detector' : '')),
+            choice('Tipo', `${b}/eq/${k}/type`, ['Low cut', 'Low shelf', 'Paramétrico', 'Vintage', 'High shelf', 'High cut']),
+            param('Frec.', `${b}/eq/${k}/f`, EQ.f, hz, 0.5), param('Ganancia', `${b}/eq/${k}/g`, EQ.g, dbf, 0.5),
+            param('Q', `${b}/eq/${k}/q`, EQ.q, (v) => v.toFixed(2), 0.5));
+          bands.append(bd);
+        }
+        body.append(rowOf(rtaBtn, el('span', 'note', 'Arrastra los puntos de colores sobre la curva. El analizador muestra lo que sale por esta salida.')), cv, bands,
+          el('p', 'note', 'El detector de acoples pone sus muescas en estas bandas (las marca en el título).'));
+        bindEqCanvas(cv, b);
+        redraw = () => drawEq(cv, b, { nb: 6 });
+        var askRta = () => { if (rtaOn && dlg.open && !S.acoples.activo) XR.post('api/rta', { salida: n ? 'b' + n : 'lr' }); };
+        askRta();
+        rtaTimer = setInterval(askRta, 4000);
+      } else {
+        const g = geqBox(XREfectos.GEQ_BANDAS.map((f) => `${b}/geq/${f}`), XREfectos.GEQ_BANDAS.map(geqEtiqueta));
+        const plano = el('button', 'sm', 'Poner todo a 0 dB');
+        plano.type = 'button';
+        plano.onclick = () => { if (confirm('¿Poner las 31 bandas a 0 dB?')) XREfectos.GEQ_BANDAS.forEach((f) => XR.send(`${b}/geq/${f}`, 0.5)); };
+        body.append(g, rowOf(plano, el('span', 'note', modo === 2
+          ? 'TrueEQ corrige la interacción entre bandas vecinas: la curva sale como la dibujas.'
+          : 'Arrastra cada barra arriba o abajo; doble clic la deja a 0 dB.')),
+        el('p', 'note', 'Con la EQ gráfica, el detector de acoples no puede poner muescas en esta salida (las pone en la paramétrica).'));
+      }
+    } else if (tab === 'dyn') {
+      const cv = el('canvas', 'graph');
+      body.append(el('div', 'two'));
+      body.firstChild.append(cv, dynBox(b));
+      redraw = () => drawTransfer(cv, 'dyn', b, meter);
+    } else {
+      const opts = ['Ninguno', ...[1, 2, 3, 4].map((f) => `FX ${f} · ${XREfectos.nombre(S.state[`/fx/${f}/type`])}`)];
+      const abrir = el('button', '', 'Abrir el efecto');
+      abrir.type = 'button';
+      abrir.onclick = () => { const f = S.state[b + '/insert/sel'] || 0; if (f) openFx(f); };
+      body.append(rowOf(toggle('Inserción ON', b + '/insert/on')), choice('Efecto', b + '/insert/sel', opts), rowOf(abrir),
+        el('p', 'note', 'Un efecto insertado procesa toda la salida (por ejemplo un GEQ, un limitador o un de-esser) y deja de estar disponible como efecto de envío.'));
+    }
+    if (!dlg.open) dlg.showModal();
+    requestAnimationFrame(() => redraw?.());
+  }
+
+  // ---------------------------------------------------------------- Efectos (FX 1-4)
+  let fxActual = null;
+  // ¿Dónde está insertado el efecto f? Canales: sel 2f-1 / 2f (FxNA, FxNB); salidas: sel f.
+  function insertadoEn(f) {
+    const out = [];
+    for (let c = 1; c <= 16; c++) {
+      const b = '/ch/' + pad2(c), s = S.state[b + '/insert/sel'];
+      if (S.state[b + '/insert/on'] && (s === 2 * f - 1 || s === 2 * f)) out.push(S.state[b + '/config/name'] || 'Canal ' + c);
+    }
+    for (const b of SALIDAS) if (insercionDe(b) === f) out.push(salidaNombre(b));
+    return out;
+  }
+  function fxControl(f, k, p) {
+    const a = `/fx/${f}/par/${pad2(k)}`;
+    if (p[5] === 'i') {
+      const o = p[6] ? XREfectos.OPC[p[6]] : Array.from({ length: p[2] - p[1] + 1 }, (_, i) => String(p[1] + i));
+      if (o.length === 2 && p[6] === 'onoff') { const t = toggle(p[0], a); return t; }
+      return choice(p[0], a, o);
+    }
+    return param(p[0], a, (x) => x, (x) => XREfectos.texto(p, x), 0.5);
+  }
+  function openFx(f) {
+    current = null; salidaActual = null; fxActual = f;
+    reabrir = () => openFx(fxActual);
+    const dlg = $('chDlg');
+    dlg.innerHTML = '';
+    const tipo = S.state[`/fx/${f}/type`];
+    const T = tipo === undefined ? null : XREfectos.TIPOS[tipo];
+    const head = el('div', 'chhead');
+    const close = el('button', 'step x', '✕');
+    close.type = 'button'; close.title = 'Cerrar (Esc)'; close.onclick = () => dlg.close();
+    const seg = el('div', 'seg');
+    for (let i = 1; i <= 4; i++) {
+      const t = S.state[`/fx/${i}/type`];
+      const bt = el('button', i === f ? 'sel' : '', 'FX ' + i);
+      bt.type = 'button';
+      if (t !== undefined) bt.append(el('small', '', XREfectos.TIPOS[t]?.id || ''));
+      bt.onclick = () => openFx(i);
+      seg.append(bt);
+    }
+    head.append(el('strong', '', 'Efectos'), seg, nameInput(`/fxsend/${f}`, 'FX ' + f), el('span', 'sp'), close);
+
+    const rtn = S.strips.find((x) => x.id === 'fx' + f);
+    const side = el('aside', 'chside');
+    if (rtn) side.append(XR.strip({ name: XR.stripName(rtn), sub: 'Retorno', color: XR.stripColor(rtn), addr: rtn.base + '/mix/fader', meter: rtn.meter, muteAddr: rtn.base + '/mix/on', muteMode: 'button', soloAddr: SOLO.strip(rtn) }));
+    const main = el('div', 'chmain'), body = el('div', 'tabbody');
+    main.append(body);
+    const wrap = el('div', 'chwrap');
+    wrap.append(side, main);
+    dlg.append(head, wrap);
+
+    // Tipo de efecto, agrupado por familias.
+    const sel = el('select', 'fxtipo');
+    for (const [fam, a, z] of XREfectos.FAMILIAS) {
+      const og = el('optgroup'); og.label = fam;
+      for (let t = a; t <= z; t++) { const o = el('option', '', XREfectos.TIPOS[t].n); o.value = t; og.append(o); }
+      sel.append(og);
+    }
+    if (tipo === undefined) sel.selectedIndex = -1; else sel.value = tipo;
+    sel.onchange = () => {
+      const t = Number(sel.value);
+      if (confirm(`¿Cambiar FX ${f} a «${XREfectos.TIPOS[t].n}»? La consola carga sus valores por defecto.`)) XR.send(`/fx/${f}/type`, t);
+      else sel.value = tipo;
+    };
+    const tipoRow = el('div', 'sel-row');
+    tipoRow.append(el('span', '', 'Efecto'), sel);
+    body.append(tipoRow);
+
+    const ins = insertadoEn(f);
+    if (ins.length) body.append(el('p', 'note warn', `Insertado en ${ins.join(', ')}: procesa esa señal directamente y no usa el envío ni el retorno.`));
+    else {
+      body.append(box(
+        param('Envío (master)', `/fxsend/${f}/mix/fader`, (x) => x, (x) => XR.fmtDb(x) + ' dB', 0.75),
+        rowOf(toggle('Envío ON', `/fxsend/${f}/mix/on`)),
+      ), el('p', 'note', `Cuánto manda cada canal a este efecto: elige «FX ${f} · ${fxName(f)}» en el selector de capa de arriba. El retorno (fader de la izquierda) es lo que se oye del efecto.`));
+    }
+
+    if (!T) body.append(el('p', 'note', 'Esperando el tipo de efecto de la consola…'));
+    else if (XREfectos.ES_GEQ(tipo)) {
+      const lados = tipo === 27 || tipo === 29 ? [0, 1] : [0];
+      for (const l of lados) {
+        if (lados.length > 1) body.append(el('h4', 'sub', l ? 'Lado B' : 'Lado A'));
+        const addrs = XREfectos.GEQ_BANDAS.map((_, i) => `/fx/${f}/par/${pad2(l * 32 + i + 1)}`);
+        body.append(geqBox(addrs, XREfectos.GEQ_BANDAS.map(geqEtiqueta)), box(fxControl(f, l * 32 + 32, T.p[l * 32 + 31])));
+      }
+    } else {
+      const lista = el('div', 'prms fxp');
+      T.p.forEach((p, i) => lista.append(fxControl(f, i + 1, p)));
+      body.append(lista);
+      if (T.g) body.append(el('p', 'note', 'Para este efecto no hay nombres ni unidades confirmados: se muestran los valores en bruto. Ajústalo de oído o con X AIR Edit.'));
+    }
+    redraw = () => { if (S.state[`/fx/${f}/type`] !== tipo) openFx(f); }; // otro cambió el efecto: se repinta
+    barPaint = null;
+    clearInterval(rtaTimer);
+    if (!dlg.open) dlg.showModal();
+  }
+
+  $('chDlg').addEventListener('close', () => {
+    current = null; salidaActual = null; fxActual = null; reabrir = null;
+    redraw = null; asisPaint = null; barPaint = null; clearInterval(rtaTimer); S.rta = [];
+  });
   setInterval(() => { if (!$('chDlg').open) return; redraw?.(); barPaint?.(); }, 100);
 
   // ---------------------------------------------------------------- Detector de acoples
@@ -1084,6 +1356,8 @@
     ['Historial y deshacer', () => openHistorial()],
     ['Escenas', () => $('btnEsc').onclick()],
     ['Grupos', () => $('btnGroups').onclick()],
+    ['Salidas: EQ, GEQ y compresor', () => openSalida('/lr')],
+    ['Efectos (FX 1-4)', () => openFx(1)],
     ['Ultranet (DN4816-O)', () => openUltranet()],
     ['Actualizaciones', () => XRAviso.actualizar(S.actualizacion, true), () => (S.actualizacion?.nueva ? 'nueva' : null)],
   ];
@@ -1463,6 +1737,16 @@
     if ((m = addr.match(/^(\/.+?)\/(gate|dyn|preamp)\/(\w+)$/))) return [`${nombreDe(m[1])}: ${{ gate: 'gate', dyn: 'compresor', preamp: 'preamp' }[m[2]]} ${m[3]}`, (v) => (+v).toFixed(2)];
     if ((m = addr.match(/^(\/.+?)\/grp\/(dca|mute)$/))) return [`${nombreDe(m[1])}: ${m[2] === 'dca' ? 'DCA' : 'grupos de mute'}`, (v) => [1, 2, 3, 4].filter((g) => v & (1 << (g - 1))).join(', ') || 'ninguno'];
     if ((m = addr.match(/^\/config\/mute\/(\d)$/))) return [`Grupo de mute ${muteName(Number(m[1]))}`, (v) => (v ? 'MUTE' : 'sonando')];
+    if ((m = addr.match(/^\/fx\/(\d)\/type$/))) return [`${fxName(Number(m[1]))}: tipo de efecto`, (v) => XREfectos.nombre(v)];
+    if ((m = addr.match(/^\/fx\/(\d)\/par\/(\d\d)$/))) {
+      const p = XREfectos.TIPOS[S.state[`/fx/${m[1]}/type`]]?.p[Number(m[2]) - 1];
+      return [`${fxName(Number(m[1]))}: ${p ? p[0] : 'parámetro ' + Number(m[2])}`, (v) => (p ? XREfectos.texto(p, v) : String(+(+v).toFixed(3)))];
+    }
+    if ((m = addr.match(/^(\/.+?)\/geq\/(.+)$/))) return [`${nombreDe(m[1])}: EQ gráfica ${m[2]} Hz`, (v) => dbf(v * 30 - 15)];
+    if ((m = addr.match(/^(\/.+?)\/eq\/mode$/))) return [`${nombreDe(m[1])}: tipo de EQ`, (v) => ['paramétrica', 'gráfica', 'TrueEQ'][v] ?? String(v)];
+    if ((m = addr.match(/^(\/.+?)\/insert\/on$/))) return [`${nombreDe(m[1])}: inserción de efecto`, onoff];
+    if ((m = addr.match(/^(\/.+?)\/insert\/sel$/))) return [`${nombreDe(m[1])}: efecto insertado`, (v) => String(v)];
+    if ((m = addr.match(/^(\/.+?)\/dyn\/filter\/(\w+)$/))) return [`${nombreDe(m[1])}: compresor, filtro ${m[2]}`, (v) => (+v).toFixed(2)];
     if ((m = addr.match(/^\/routing\/p16\/(\d\d)\/src$/))) return [`Ultranet ${Number(m[1])}: fuente`, (v) => fuenteUn(v)];
     if ((m = addr.match(/^\/routing\/p16\/(\d\d)\/pos$/))) return [`Ultranet ${Number(m[1])}: punto`, (v) => XRUltranet.PUNTOS[v] ?? String(v)];
     return [addr, (v) => String(typeof v === 'number' ? +v.toFixed(3) : v)];

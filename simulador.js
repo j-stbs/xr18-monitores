@@ -4,6 +4,7 @@
 
 const dgram = require('dgram');
 const { oscMessage, parseOsc } = require('./osc');
+const FX = require('./public/efectos.js');
 const sock = dgram.createSocket('udp4');
 
 const s = {}; // dirección -> { type, value }
@@ -36,7 +37,7 @@ for (const r of ['aux', '1', '2', '3', '4']) {
   put(`/bus/${i + 1}/config/name`, 's', n); put(`/bus/${i + 1}/config/color`, 'i', [1, 4, 3, 5, 2, 6][i]);
   put(`/bus/${i + 1}/mix/fader`, 'f', 0.75); put(`/bus/${i + 1}/mix/on`, 'i', 1);
 });
-['Reverb', 'Delay', 'Chorus', 'Plate'].forEach((n, i) => { put(`/fxsend/${i + 1}/config/name`, 's', n); put(`/fxsend/${i + 1}/mix/fader`, 'f', 0.7); });
+['Reverb', 'Delay', 'Chorus', 'Plate'].forEach((n, i) => { put(`/fxsend/${i + 1}/config/name`, 's', n); put(`/fxsend/${i + 1}/mix/fader`, 'f', 0.7); put(`/fxsend/${i + 1}/mix/on`, 'i', 1); });
 put('/lr/mix/fader', 'f', 0.75); put('/lr/mix/on', 'i', 1);
 // EQ de 6 bandas del Main LR y de los buses: low shelf, 4 paramétricos y high shelf, todo a 0 dB.
 for (const b of ['/lr', '/bus/1', '/bus/2', '/bus/3', '/bus/4', '/bus/5', '/bus/6']) {
@@ -58,6 +59,16 @@ names.forEach((_, i) => {
 put('/-stat/rta/source', 'i', 0);
 // Ruteo Ultranet: por defecto, canales 1-16 antes del fader.
 for (let o = 1; o <= 16; o++) { put(`/routing/p16/${pad2(o)}/src`, 'i', o - 1); put(`/routing/p16/${pad2(o)}/pos`, 'i', 8); }
+// Efectos: los 4 de fábrica (Vintage Room, Hall, Modulation Delay, Dimensional Chorus). Al cambiar el tipo, los
+// parámetros vuelven a sus valores por defecto y cambian de tipo OSC (como en la consola).
+function fxPorDefecto(f, t) {
+  put(`/fx/${f}/type`, 'i', t);
+  for (let k = 1; k <= FX.PARAMS; k++) {
+    const ty = FX.tipoOsc(t, k) || 'f';
+    put(`/fx/${f}/par/${pad2(k)}`, ty, ty === 'i' ? 0 : FX.ES_GEQ(t) ? 0.5 : 0.4);
+  }
+}
+[7, 0, 26, 16].forEach((t, i) => fxPorDefecto(i + 1, t));
 put('/config/buslink/1-2', 'i', 1); put('/config/buslink/3-4', 'i', 0); put('/config/buslink/5-6', 'i', 0);
 const pans = [0.5, 0.5, 0.35, 0.7, 0.3, 0.15, 0.85, 0.5, 0.2, 0.8, 0.1, 0.9, 0.5, 0.35, 0.65, 0.6];
 names.forEach((_, i) => { for (const b of [1, 3, 5]) put(`/ch/${pad2(i + 1)}/mix/0${b}/pan`, 'f', pans[i]); });
@@ -65,7 +76,8 @@ names.forEach((_, i) => { for (const b of [1, 3, 5]) put(`/ch/${pad2(i + 1)}/mix
 // Valor por defecto para direcciones que no estén en la tabla (la consola real responde a todas).
 function guess(a) {
   if (a.endsWith('/name')) return { type: 's', value: '' };
-  if (/\/(on|color|mode|type|ratio|phantom|invert|hpon|lr|auto|\d\d)$/.test(a) && !a.endsWith('/level')) return { type: 'i', value: 0 };
+  if (a.includes('/geq/')) return { type: 'f', value: 0.5 };
+  if (/\/(on|color|mode|type|ratio|phantom|invert|hpon|lr|auto|det|env|keysrc|sel|\d\d)$/.test(a) && !a.endsWith('/level')) return { type: 'i', value: 0 };
   return { type: 'f', value: 0.5 };
 }
 
@@ -98,6 +110,9 @@ function procesar(buf, r) {
   if (a === '/xremote') { remotes.set(key, Date.now()); return; }
   if (a === '/meters') { meterSubs.set(`${key}|${msg.args[0]?.value}`, Date.now()); return; }
   if (!msg.args.length) { const v = s[a] || guess(a); return reply(oscMessage(a, [v])); }
+  const fp = /^\/fx\/([1-4])\/(type|par\/\d\d)$/.exec(a);
+  if (fp && s[a] && s[a].type !== msg.args[0].type) { console.log('TIPO OSC INCORRECTO (se ignora)', a, msg.args[0].type, 'esperaba', s[a].type); return; }
+  if (fp && fp[2] === 'type') fxPorDefecto(Number(fp[1]), msg.args[0].value);
   s[a] = { type: msg.args[0].type, value: msg.args[0].value };
   console.log('SET', a, msg.args[0].value);
   for (const [k, ts] of remotes) {
