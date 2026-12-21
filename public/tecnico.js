@@ -683,7 +683,8 @@
       const destino = () => asisEq[ch] || eqsDe().activo;
       const eqSeg = el('div', 'seg sm');
       const eqNota = el('p', 'note');
-      const eqFila = el('label', 'sel-row');
+      // div y no label: dentro de un <label>, el clic en EQ 2 (que se redibuja) se reenviaba al primer botón (EQ 1).
+      const eqFila = el('div', 'sel-row');
       eqFila.append(el('span', '', 'Aplicar en'), eqSeg);
       const paintEqSeg = () => {
         const e = eqsDe(), d = destino();
@@ -814,7 +815,8 @@
     const sEsc = seg('escena', [['prueba', 'Prueba'], ['vivo', 'En vivo']]);
     const sMax = seg('max', [[-9, '−9'], [-12, '−12'], [-15, '−15']]);
     const ctl = el('div', 'fbctl');
-    const lab = (t, c) => { const d = el('label', 'fbc'); d.append(el('span', '', t), c); return d; };
+    // div y no label: un <label> pulsaría el primer botón al tocar el texto.
+    const lab = (t, c) => { const d = el('div', 'fbc'); d.append(el('span', '', t), c); return d; };
     ctl.append(lab('Modo', sModo), lab('Situación', sEsc), lab('Prof. máx. dB', sMax));
 
     const status = el('p', 'note fbstat');

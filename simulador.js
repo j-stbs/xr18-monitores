@@ -220,4 +220,5 @@ setInterval(() => {
   }
 }, 5000);
 
-sock.bind(10024, () => console.log('Simulador XR18 escuchando en UDP 10024'));
+// SIM_HOST=127.0.0.1: solo en este equipo (no responde a las búsquedas de otros servidores de la red).
+sock.bind(10024, process.env.SIM_HOST || undefined, () => console.log(`Simulador XR18 escuchando en UDP ${process.env.SIM_HOST || '*'}:10024`));

@@ -77,11 +77,31 @@ function defaultGroups() {
   ];
 }
 let datos = { grupos: defaultGroups() };
-try { datos = { ...datos, ...JSON.parse(fs.readFileSync(DATOS, 'utf8')) }; } catch { /* primera vez */ }
+try { datos = { ...datos, ...JSON.parse(fs.readFileSync(DATOS, 'utf8')) }; } catch (e) {
+  // Primera vez (no existe) o archivo dañado: este se aparta con otro nombre en vez de sobrescribirlo.
+  if (e.code !== 'ENOENT') {
+    const aparte = `${DATOS}.danado-${Date.now()}`;
+    try { fs.renameSync(DATOS, aparte); } catch { /* da igual */ }
+    console.error(`datos.json no se pudo leer (${e.message}). Se apartó como ${path.basename(aparte)} y se empieza con valores por defecto.`);
+  }
+}
 datos.eqSlots ||= {};  // canal -> { activo, nombres, slots }: EQ 1 / EQ 2 por canal
 datos.muteNombres ||= ['', '', '', '']; // nombres de los 4 grupos de mute (la consola no los guarda)
 datos.muescas ||= {};  // destino ('/lr', '/bus/N', '/ch/NN') -> bandas puestas por el detector de acoples
-const guardarDatos = () => fs.writeFile(DATOS, JSON.stringify(datos, null, 2), (e) => e && console.error('No se pudo guardar datos.json:', e.message));
+// Escritura atómica (temporal + renombrar): un corte de luz a mitad no deja datos.json a medias.
+// Una escritura cada vez; si se pide otra mientras tanto, se hace al terminar con los datos más recientes.
+let guardando = false, guardarOtraVez = false;
+function guardarDatos() {
+  if (guardando) { guardarOtraVez = true; return; }
+  guardando = true;
+  const tmp = DATOS + '.tmp';
+  const fin = (e) => {
+    if (e) console.error('No se pudo guardar datos.json:', e.message);
+    guardando = false;
+    if (guardarOtraVez) { guardarOtraVez = false; guardarDatos(); }
+  };
+  fs.writeFile(tmp, JSON.stringify(datos, null, 2), (e) => (e ? fin(e) : fs.rename(tmp, DATOS, fin)));
+}
 
 // ---- Permisos
 
@@ -502,6 +522,7 @@ let fuente = 'rta';
 let captura = null;       // { canal, perfil, fin, frames, niveles }
 const deshacer = {};      // canal -> valores anteriores
 const deshacerEq = {};    // canal -> EQ (1 o 2) que estaba activa antes de aplicar el asistente en la otra
+const deshacerSlot = {};  // canal -> EQ (1 o 2) en la que se aplicaron los cambios que se pueden deshacer
 
 // Activa el análisis del canal durante ms milisegundos (RTA de la consola o USB).
 function analizar(ch, ms) {
@@ -1123,6 +1144,7 @@ const server = http.createServer((req, res) => {
       const prev = new Map();
       for (const c of cambios) if (!prev.has(c.addr) && state[c.addr] !== undefined) prev.set(c.addr, state[c.addr]);
       deshacer[ch] = [...prev].map(([addr, value]) => ({ addr, value }));
+      deshacerSlot[ch] = eqSlotsDe(ch).activo;
       for (const c of cambios) writeOsc(c.addr, c.value);
       broadcast('deshacer', { canal: ch, disponible: true }, true);
       res.writeHead(204).end();
@@ -1141,6 +1163,7 @@ const server = http.createServer((req, res) => {
       const prev = new Map();
       for (const c of cambios) if (!prev.has(c.addr) && state[c.addr] !== undefined) prev.set(c.addr, state[c.addr]);
       deshacer[ch] = [...prev].map(([addr, value]) => ({ addr, value }));
+      deshacerSlot[ch] = eqSlotsDe(ch).activo;
       for (const c of cambios) writeOsc(c.addr, c.value);
       broadcast('deshacer', { canal: ch, disponible: true }, true);
       res.writeHead(204).end();
@@ -1154,8 +1177,17 @@ const server = http.createServer((req, res) => {
       const ch = Number(b?.canal);
       const list = deshacer[ch];
       if (!list) { res.writeHead(404).end(); return; }
-      for (const c of list) writeOsc(c.addr, c.value);
+      // Si desde entonces se cambió a mano a la otra EQ, la EQ y el paso alto se restauran en la EQ guardada
+      // (donde se aplicaron), no en la que suena ahora. Compresor y expansor son del canal: van a la consola.
+      const e = eqSlotsDe(ch), slot = deshacerSlot[ch], deLaEq = new Set(eqSlotAddrs(ch));
+      let guardada = false;
+      for (const c of list) {
+        if (slot && slot !== e.activo && deLaEq.has(c.addr)) { (e.slots[slot - 1] ||= {})[c.addr] = c.value; guardada = true; }
+        else writeOsc(c.addr, c.value);
+      }
+      if (guardada) { guardarDatos(); broadcast('eqslots', { canal: ch, ...e }, true); }
       delete deshacer[ch];
+      delete deshacerSlot[ch];
       if (deshacerEq[ch]) { cambiarEq(ch, deshacerEq[ch]); delete deshacerEq[ch]; } // vuelve a la EQ que estaba activa
       broadcast('deshacer', { canal: ch, disponible: false }, true);
       res.writeHead(204).end();

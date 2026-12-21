@@ -167,7 +167,10 @@ Para cuando dos personas usan el mismo micrófono (por ejemplo, la voz principal
 - Cada EQ guarda las 4 bandas y el paso alto. Al cambiar, el ajuste actual queda guardado y se carga el otro.
 - La primera vez, EQ 2 empieza como copia de EQ 1.
 - Si un canal tiene las dos, su tira muestra cuál está activa (o su nombre).
-- Se guardan en `datos.json`.
+- Se guardan en `datos.json`. Se escribe de forma segura (un corte de luz no lo deja a medias); si al arrancar
+  no se puede leer, se aparta como `datos.json.danado-…` en vez de perderlo.
+- Deshacer del asistente devuelve la EQ y el paso alto a la EQ donde se aplicaron, aunque después se haya
+  cambiado a mano a la otra.
 
 ## Detector de acoples (en las salidas)
 
