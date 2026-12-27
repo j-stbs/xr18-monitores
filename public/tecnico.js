@@ -485,7 +485,11 @@
     prev.type = next.type = 'button';
     prev.title = 'Canal anterior (←)'; next.title = 'Canal siguiente (→)';
     prev.onclick = () => stepChannel(-1); next.onclick = () => stepChannel(1);
-    head.append(prev, el('strong', '', 'Canal ' + Number(num)), next, nameInput(b, s.label), colorPicker(b), el('span', 'sp'), close);
+    const copiar = el('button', 'cpbtn');
+    copiar.append(el('span', 'ico', '⧉'), el('span', 't', 'Copiar a…'));
+    copiar.type = 'button'; copiar.title = 'Copiar paso alto, gate, EQ o compresor de este canal a otros';
+    copiar.onclick = () => openCopiar(Number(num));
+    head.append(prev, el('strong', '', 'Canal ' + Number(num)), next, nameInput(b, s.label), colorPicker(b), el('span', 'sp'), copiar, close);
     const tabs = el('div', 'tabs');
     const body = el('div', 'tabbody');
     const T = { in: 'Entrada', gate: 'Gate', eq: 'EQ', dyn: 'Compresor', asis: 'Asistente ✦', grp: 'Asignar' };
@@ -905,7 +909,8 @@
         const voz = esVoz(), golpes = GOLPES.has(perfil.value);
         if (pico1s > -3) { t = voz ? '⚠ Satura: que se aleje un poco del micrófono o baja la ganancia.' : '⚠ Satura: baja la ganancia (o el volumen del instrumento/ampli).'; k = 'err'; }
         else if (vivo.silencio >= (golpes ? 30 : 20)) { t = voz ? 'No llega voz: ¿micrófono encendido? ¿Es el canal correcto?' : 'No llega sonido: ¿micrófono o cable conectado? ¿Es el canal correcto?'; k = 'err'; }
-        else if (pico1s < -32 && vivo.silencio < 3) { t = voz ? 'Llega flojo: que se acerque al micrófono (un palmo) o sube la ganancia.' : 'Llega flojo: acerca el micrófono o sube la ganancia.'; k = 'warn'; }
+        // −38: con la ganancia a pico −18 (lo más fuerte), una estrofa suave puede ir por −30 y está bien.
+        else if (pico1s < -38 && vivo.silencio < 3) { t = voz ? 'Llega flojo: que se acerque al micrófono (un palmo) o sube la ganancia.' : 'Llega flojo: acerca el micrófono o sube la ganancia.'; k = 'warn'; }
         else { t = perfil.value === 'habla' ? 'Bien, sigue así.' : voz ? 'Bien, sigue cantando así.' : 'Bien, sigue tocando así.'; k = 'ok'; }
         if (perfil.value === 'habla') t += ` · Pausas: ${vivo.pausas}`;
         vivoTxt.textContent = t;
@@ -1569,20 +1574,94 @@
     help.append(el('summary', '', 'Cómo se usa'), el('p', 'note',
       'Prueba de sonido: sin música, enciende el detector y sube poco a poco el fader de una salida hasta que acople; el detector se queda escuchando la salida cuyo fader mueves, localiza el acople y corta con una muesca estrecha (Q 10). En "Proponer" confirmas cada corte; en "Auto" corta solo y profundiza si sigue. Cada salida usa las bandas libres de su propia EQ (casillas vacías); nunca toca las tuyas (grises). Toca una muesca naranja para quitarla. Las salidas de in-ears no acoplan por el aire: desactívalas para que el resto se revise más a menudo. No abras el RTA en la MIX-APP mientras esté encendido.'));
     const body = el('div', 'tabbody fbbody');
-    body.append(ctl, status, rows, vistaLbl, cv, rowOf(clear, help));
+    const roBox = el('div', 'ro');
+    roBox.hidden = true;
+    body.append(roBox, ctl, status, rows, vistaLbl, cv, rowOf(clear, help));
+    // Ring-out guiado: sube solo el fader de una salida hasta que acopla, corta, retrocede y sigue.
+    const sdb = (d) => (d > 0 ? '+' : '') + d.toFixed(1) + ' dB';
+    const empezarRo = async (o) => {
+      if (!confirm(`Ring-out de ${o.nombre}${o.sub ? ' · ' + o.sub : ''}\n\nLa app subirá sola el fader de esta salida, 1 dB cada poco, hasta que acople (como mucho 12 dB por encima de su nivel). Cada acople se corta con una muesca y el fader baja 4 dB. Al terminar vuelve a un nivel seguro.\n\nSin música y sin que nadie hable, con los micrófonos abiertos como en el culto. Si tocas el fader, sigues tú a mano.\n\n¿Empezar?`)) return;
+      const r = await post({ accion: 'ringout', salida: o.id });
+      if (r && !r.ok) alert(r.status === 422 ? 'Esta salida tiene la EQ gráfica: el detector solo puede poner muescas en la paramétrica.' : r.status === 409 ? 'Ahora no se puede: hay otro ring-out o el asistente está escuchando un canal.' : 'No se pudo empezar el ring-out.');
+    };
+    let roKey = '';
+    const pintaRo = (R) => {
+      roBox.hidden = !R;
+      const k = JSON.stringify(R);
+      if (!R || k === roKey) return;
+      roKey = k;
+      roBox.innerHTML = '';
+      const FASE = { subiendo: 'Subiendo', pausa: 'Acople cortado', manual: 'A mano', fin: 'Terminado' };
+      roBox.append(el('h3', '', 'Ring-out · ' + R.nombre));
+      if (R.sub) roBox.lastChild.append(el('small', '', R.sub));
+      roBox.lastChild.append(el('span', 'fase ' + R.fase, FASE[R.fase] || R.fase));
+      const ult = R.acoples.at(-1);
+      if (R.fase !== 'fin') {
+        roBox.append(el('p', 'note', R.aviso || (R.fase === 'pausa' && ult ? `Acople en ${hzf(ult.f)} a ${sdb(ult.db)}: ${ult.estado === 'profundizada' ? 'muesca más honda' : 'muesca'}${ult.g != null ? ' ' + ult.g + ' dB' : ''}. El fader bajó 4 dB; sigue en un momento…`
+          : R.fase === 'manual' ? 'Sube tú el fader de esta salida, despacio. El detector corta cada acople; pulsa Terminar cuando tengas el volumen que necesitas.'
+          : 'Subiendo el fader poco a poco. Sin música y que nadie hable; los micrófonos abiertos como en el culto.')));
+        const lo = R.desde, hi = R.techo, pc = (d) => clamp((d - lo) / (hi - lo)) * 100;
+        const bar = el('div', 'robar'), fill = el('i');
+        fill.style.width = pc(R.actual) + '%';
+        bar.append(fill);
+        const ma = el('b', 'mk antes'); ma.style.left = pc(R.antes) + '%'; ma.title = 'Nivel de antes'; bar.append(ma);
+        for (const a of R.acoples) { const m = el('b', 'mk'); m.style.left = pc(a.db) + '%'; m.title = `Acople ${hzf(a.f)} a ${sdb(a.db)}`; bar.append(m); }
+        bar.append(el('span', '', `Fader ${sdb(R.actual)}`));
+        roBox.append(bar, el('p', 'note', `Antes ${sdb(R.antes)} (línea blanca) · tope de la prueba ${sdb(R.techo)} · líneas rojas: acoples`));
+      }
+      if (R.acoples.length) {
+        const ac = el('div', 'roac');
+        for (const a of R.acoples) ac.append(el('b', '', `${hzf(a.f)} · ${sdb(a.db)}${a.g != null && a.estado !== 'sin-bandas' ? ' → ' + a.g + ' dB' : ''}`));
+        roBox.append(ac);
+      }
+      if (R.fase !== 'fin') {
+        const stop = el('button', R.fase === 'manual' ? 'primary' : '', R.fase === 'manual' ? 'Terminar' : 'Parar');
+        stop.type = 'button';
+        stop.onclick = () => post({ accion: 'ringout-parar' });
+        roBox.append(rowOf(stop));
+        return;
+      }
+      // Resultado
+      const MOT = {
+        tope: 'Llegó al tope de la prueba.', suficiente: `${R.maxMuescas} muescas: más cortes ganan muy poco y dejan la voz hueca. Si necesitas más volumen, recoloca el monitor o los micrófonos.`,
+        'sin-bandas': 'No quedan bandas libres en la EQ de esta salida para más muescas.', limite: 'Un acople siguió con la muesca más honda permitida (Prof. máx.).',
+        cancelado: 'Detenido.', terminado: 'Terminado.', parado: 'Se apagó el detector.',
+      };
+      const ul = el('ul');
+      ul.append(el('li', '', MOT[R.motivo] || ''));
+      if (!R.acoples.length) ul.append(el('li', '', R.motivo === 'tope' ? `No acopló ni a ${sdb(R.maximo)}: ${sdb(R.margen)} por encima de tu nivel. Hay margen de sobra.` : 'No hubo acoples.'));
+      else {
+        const nm = new Set(R.acoples.filter((a) => a.banda).map((a) => a.banda)).size;
+        ul.append(el('li', '', `Acopló primero a ${sdb(R.primero)}. Con ${nm} ${nm === 1 ? 'muesca' : 'muescas'} ${R.exacto ? `el límite está en ${sdb(R.limite)}` : `llegó a ${sdb(R.limite)}`}: ${R.exacto ? '' : 'al menos '}${sdb(R.ganado)} más de volumen antes de acoplar.`));
+        const li = el('li', R.margen < R.colchon ? 'warn' : '', `Tu nivel de antes (${sdb(R.antes)}) queda ${R.margen.toFixed(1)} dB por debajo${R.exacto ? ' del acople' : ' de lo probado'}${R.margen < R.colchon ? `: menos de ${R.colchon} dB, muy justo.` : '.'}`);
+        ul.append(li);
+      }
+      ul.append(el('li', '', `El fader queda en ${sdb(R.final)}.`));
+      roBox.append(ul);
+      const bts = [];
+      if (R.final !== R.antes) { const b1 = el('button', '', `Volver a mi nivel (${sdb(R.antes)})`); b1.onclick = () => post({ accion: 'ringout-nivel', db: R.antes }); bts.push(b1); }
+      if (R.acoples.length && R.seguro !== R.final && R.seguro < R.limite) { const b2 = el('button', '', `Dejar en ${sdb(R.seguro)} (${R.colchon} dB bajo ${R.exacto ? 'el acople' : 'lo probado'})`); b2.onclick = () => post({ accion: 'ringout-nivel', db: R.seguro }); bts.push(b2); }
+      const ok = el('button', 'primary', 'Listo');
+      ok.onclick = () => post({ accion: 'ringout-cerrar' });
+      bts.push(ok);
+      bts.forEach((b) => (b.type = 'button'));
+      roBox.append(rowOf(...bts));
+    };
     dlg.append(head, body);
 
     let lastKey = '';
     const paint = () => {
       const A = S.acoples;
       if (!A.salidas) return;
+      pintaRo(A.ringout);
       const on = !!A.activo;
       power.textContent = on ? 'Encendido' : 'Apagado';
       power.classList.toggle('on', on);
       sModo._set(A.modo); sEsc._set(A.escena); sMax._set(A.max);
       const act = A.salidas.find((o) => o.id === A.actual);
       const nOn = A.salidas.filter((o) => o.on).length;
-      status.textContent = !on ? 'Apagado: pulsa el botón para empezar a vigilar.'
+      status.textContent = A.ringout && A.ringout.fase !== 'fin' ? `Ring-out en curso: solo se escucha ${A.ringout.nombre}.`
+        : !on ? 'Apagado: pulsa el botón para empezar a vigilar.'
         : !nOn ? 'Activa al menos una salida.'
         : act ? `Escuchando ${act.nombre}${A.foco ? ' (moviste su fader)' : ''} · ${nOn} ${nOn === 1 ? 'salida' : 'salidas'} en vigilancia` : 'Empezando…';
       const vista = A.salidas.find((o) => o.id === (fbdVista || A.actual)) || A.salidas[0];
@@ -1592,7 +1671,8 @@
         marcas: lista.filter((e) => e.salida === vista.id && (e.estado === 'pendiente' || e.estado === 'persiste'))
           .map((e) => ({ f: e.f, color: '#ff4d4f', texto: hzf(e.f) })),
       });
-      const key = JSON.stringify([A.salidas, lista.filter((e) => e.estado === 'pendiente' || e.estado === 'persiste'), A.actual, on, fbdVista]);
+      const roOn = !!A.ringout && A.ringout.fase !== 'fin';
+      const key = JSON.stringify([A.salidas, lista.filter((e) => e.estado === 'pendiente' || e.estado === 'persiste'), A.actual, on, fbdVista, roOn]);
       if (key === lastKey) return;
       lastKey = key;
       vistaLbl.textContent = `Gráfica: ${vista.nombre}${vista.sub ? ' · ' + vista.sub : ''} (EQ de la salida${on && vista.id === A.actual ? ' y espectro en vivo' : ''}). Toca el nombre de una salida para verla.`;
@@ -1623,7 +1703,12 @@
           }
           slots.append(sl);
         }
-        r.append(cb, name, slots);
+        const rb = el('button', 'sm rob', 'Ring-out');
+        rb.type = 'button';
+        rb.disabled = roOn || o.geq;
+        rb.title = o.geq ? 'Con la EQ gráfica no se pueden poner muescas' : 'Subir el fader solo hasta que acople y cortar cada acople (prueba de sonido)';
+        rb.onclick = () => empezarRo(o);
+        r.append(cb, name, slots, rb);
         // Acoples pendientes de esta salida (modo Proponer)
         for (const e of lista.filter((x) => x.salida === o.id && (x.estado === 'pendiente' || x.estado === 'persiste'))) {
           const p = el('div', 'fbp');
@@ -1682,6 +1767,90 @@
     }
     return grid;
   }
+  // Copiar ajustes de un canal a otros (p. ej. VOX 1 → VOX 2-4). Cada canal de destino guarda su «Deshacer».
+  const COPIA = [
+    ['hpf', 'Paso alto', /\/preamp\/hp[a-z]*$/],
+    ['gate', 'Gate', /\/gate\/[a-z]+$/],
+    ['eq', 'EQ', /\/eq\/(on|[1-4]\/[a-z]+)$/],
+    ['dyn', 'Compresor', /\/dyn\/([a-z]+|filter\/(on|type|f))$/],
+  ];
+  const copiaQue = new Set(['hpf', 'eq', 'dyn']);
+  let copiaHecha = null; // { de, a: [canales], que } la última copia, para deshacerla desde el diálogo
+  // «VOX 1», «Vox2», «Over L», «Teclado R» → «vox», «over», «teclado»: los de la misma familia se proponen marcados.
+  const raiz = (n) => String(n || '').toLowerCase().replace(/(\s+[lr]|[\s._-]*\d+)+$/, '').trim();
+  function openCopiar(ch, marcados) {
+    const dlg = $('nameDlg');
+    reabrirNombre = () => openCopiar(ch, marcados);
+    dlg.innerHTML = '';
+    const src = '/ch/' + pad2(ch);
+    const chs = S.strips.filter((x) => x.kind === 'ch');
+    const nombreDe = (n) => XR.stripName(chs.find((x) => x.id === 'ch' + pad2(n)) || { label: 'Canal ' + n });
+    const yo = raiz(nombreDe(ch));
+    if (!marcados) marcados = new Set(yo.length >= 2 ? chs.map((x) => Number(x.id.slice(2))).filter((n) => n !== ch && raiz(nombreDe(n)) === yo) : []);
+    const f = el('form', 'grpform');
+    f.method = 'dialog';
+    const que = el('div', 'row wrap');
+    for (const [k, t] of COPIA) {
+      const b = el('button', 'tg' + (copiaQue.has(k) ? ' on' : ''), t);
+      b.type = 'button';
+      b.onclick = () => { copiaQue.has(k) ? copiaQue.delete(k) : copiaQue.add(k); b.classList.toggle('on', copiaQue.has(k)); pinta(); };
+      que.append(b);
+    }
+    const grid = el('div', 'miembros');
+    for (const x of chs) {
+      const n = Number(x.id.slice(2));
+      const b = el('button', 'mb' + (marcados.has(n) ? ' on' : '') + (n === ch ? ' src' : ''));
+      b.type = 'button';
+      b.style.setProperty('--c', XR.colorOf(XR.stripColor(x)).c);
+      b.append(el('small', '', n === ch ? 'Origen' : 'Canal ' + n), el('span', '', XR.stripName(x)));
+      b.disabled = n === ch;
+      b.onclick = () => { marcados.has(n) ? marcados.delete(n) : marcados.add(n); b.classList.toggle('on', marcados.has(n)); pinta(); };
+      grid.append(b);
+    }
+    const go = el('button', 'primary', 'Copiar');
+    const undo = el('button', '', 'Deshacer la copia');
+    const ok = el('button', '', 'Cerrar');
+    go.type = undo.type = 'button';
+    const res = el('p', 'note');
+    const cambiosPara = (n) => {
+      const dst = '/ch/' + pad2(n), regs = COPIA.filter(([k]) => copiaQue.has(k)).map((c) => c[2]);
+      return Object.keys(S.state).filter((a) => a.startsWith(src + '/') && regs.some((r) => r.test(a.slice(src.length))))
+        .map((a) => ({ addr: dst + a.slice(src.length), value: S.state[a] }));
+    };
+    const pinta = () => {
+      go.disabled = !marcados.size || !copiaQue.size;
+      go.textContent = marcados.size ? `Copiar a ${marcados.size} ${marcados.size === 1 ? 'canal' : 'canales'}` : 'Copiar';
+      undo.hidden = !(copiaHecha && copiaHecha.de === ch);
+    };
+    const lista = (ns) => ns.map(nombreDe).join(', ');
+    go.onclick = async () => {
+      const a = [...marcados].sort((x, y) => x - y), qu = COPIA.filter(([k]) => copiaQue.has(k)).map((c) => (c[1] === 'EQ' ? c[1] : c[1].toLowerCase()));
+      go.disabled = true;
+      const r = await Promise.all(a.map((n) => XR.post('api/aplicar', { canal: n, cambios: cambiosPara(n) })));
+      const bien = a.filter((_, i) => r[i]?.ok);
+      copiaHecha = bien.length ? { de: ch, a: bien } : null;
+      const y = qu.length > 1 ? qu.slice(0, -1).join(', ') + ' y ' + qu.at(-1) : qu[0];
+      res.textContent = bien.length ? `Copiado ${y} de ${nombreDe(ch)} a ${lista(bien)}. Va a la EQ que suena en cada canal (EQ 1 o EQ 2). Cada canal se puede deshacer aquí o en su asistente.` : 'No se pudo copiar.';
+      if (bien.length < a.length) res.textContent += ` Falló en ${lista(a.filter((n) => !bien.includes(n)))}.`;
+      pinta();
+    };
+    undo.onclick = async () => {
+      if (!copiaHecha) return;
+      await Promise.all(copiaHecha.a.map((n) => XR.post('api/deshacer', { canal: n })));
+      res.textContent = `Deshecho en ${lista(copiaHecha.a)}.`;
+      copiaHecha = null;
+      pinta();
+    };
+    f.append(el('h2', '', 'Copiar ajustes de ' + nombreDe(ch)), el('h4', 'sub', 'Qué copiar'), que,
+      el('h4', 'sub', 'A qué canales'), grid,
+      el('p', 'note', 'No se copian la ganancia ni el phantom (dependen de cada micrófono). Los canales con el mismo nombre (VOX 1, VOX 2…) llegan marcados.'),
+      res, rowOf(undo, go, ok));
+    f.lastChild.classList.add('end');
+    dlg.append(f);
+    pinta();
+    if (!dlg.open) dlg.showModal();
+  }
+
   // DCA: nombre, color y qué canales controla.
   function openDca(d) {
     const dlg = $('nameDlg');

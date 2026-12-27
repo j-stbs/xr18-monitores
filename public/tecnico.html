@@ -125,6 +125,10 @@
   .mb span { font-weight: 700; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mb.on { background: color-mix(in srgb, var(--c) 22%, var(--panel2)); border-color: var(--c); color: var(--text); box-shadow: inset 3px 0 0 var(--c), 0 0 10px color-mix(in srgb, var(--c) 25%, transparent); }
   .mb.on span::after { content: " ✓"; }
+  .mb.src { opacity: .55; border-style: dashed; }
+  .cpbtn { padding: 7px 12px; font-size: 13px; border-radius: 99px; display: inline-flex; gap: 6px; align-items: center; }
+  .cpbtn .ico { font-size: 15px; line-height: 1; }
+  @media (max-width: 640px) { .cpbtn { width: 36px; height: 36px; padding: 0; justify-content: center; } .cpbtn .t { display: none; } }
   .tg.mutebtn.on { background: var(--mute); border-color: var(--mute); }
   @media (max-width: 700px) { .miembros { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   /* Frente del efecto (aparato de rack simulado) */
@@ -387,7 +391,7 @@
   .seg.sm button { padding: 5px 12px; font-size: 13px; }
   .fbstat { margin: 0; }
   .fbrows { display: grid; gap: 4px; }
-  .fbr { display: grid; grid-template-columns: 22px minmax(0, 150px) minmax(0, 1fr); gap: 4px 10px; align-items: center; padding: 6px 8px; border-radius: 10px; background: var(--panel2); border: 1px solid var(--line); }
+  .fbr { display: grid; grid-template-columns: 22px minmax(0, 150px) minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 6px 8px; border-radius: 10px; background: var(--panel2); border: 1px solid var(--line); }
   .fbr.off { opacity: .45; }
   .fbr.vis { border-color: color-mix(in srgb, var(--acc) 60%, transparent); }
   .fbr input { width: 18px; height: 18px; accent-color: var(--acc); }
@@ -405,10 +409,29 @@
   .fbp { grid-column: 2 / -1; display: flex; gap: 8px; align-items: center; padding: 4px 8px; border-radius: 8px; background: color-mix(in srgb, #ff4d4f 14%, transparent); color: #ff8a8a; font-weight: 700; font-size: 13px; }
   .fbp span { flex: 1; }
   canvas.graph.fbg { height: 170px; }
+  .rob { font-size: 12px; padding: 5px 10px; white-space: nowrap; }
+  /* Ring-out guiado */
+  .ro { display: grid; gap: 8px; padding: 12px; border-radius: 12px; background: var(--panel2); border: 1px solid color-mix(in srgb, var(--acc) 55%, transparent); }
+  .ro h3 { margin: 0; font-size: 15px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .ro h3 small { color: var(--muted); font-weight: 400; }
+  .ro .fase { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 2px 8px; border-radius: 99px; background: var(--chip); }
+  .ro .fase.subiendo { background: color-mix(in srgb, var(--ok) 25%, transparent); color: var(--ok); }
+  .ro .fase.pausa { background: color-mix(in srgb, #ff4d4f 25%, transparent); color: #ff8a8a; }
+  .ro p { margin: 0; }
+  .robar { position: relative; height: 26px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); overflow: hidden; }
+  .robar > i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, color-mix(in srgb, var(--ok) 60%, transparent), color-mix(in srgb, var(--acc) 80%, transparent)); transition: width .25s; }
+  .robar .mk { position: absolute; top: 0; bottom: 0; width: 2px; background: #ff4d4f; }
+  .robar .mk.antes { background: #fff; opacity: .8; }
+  .robar span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px #000; }
+  .roac { display: flex; flex-wrap: wrap; gap: 6px; }
+  .roac b { font-size: 12px; padding: 3px 8px; border-radius: 8px; background: color-mix(in srgb, #ff4d4f 16%, transparent); color: #ff9a9a; font-variant-numeric: tabular-nums; }
+  .ro ul { margin: 0; padding-left: 18px; font-size: 14px; display: grid; gap: 3px; }
+  .ro .warn { color: var(--warn, #f5a524); }
   .fbhelp { flex: 1; }
   .fbhelp summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   @media (max-width: 640px) {
-    .fbr { grid-template-columns: 22px minmax(0, 1fr); }
+    .fbr { grid-template-columns: 22px minmax(0, 1fr) auto; }
+    .fbr .rob { grid-row: 1; grid-column: 3; }
     .slots6 { grid-column: 1 / -1; }
     .fbp { grid-column: 1 / -1; }
   }

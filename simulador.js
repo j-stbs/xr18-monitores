@@ -135,7 +135,9 @@ function blob(values) {
 const ACOPLES = [
   { out: '/lr', rta: 31, f: 2873, umbral: 0.8, hace: 9 },  // necesita una muesca de al menos 9 dB
   { out: '/lr', rta: 31, f: 1187, umbral: 0.85, hace: 6 },
-  { out: '/bus/5', rta: 25, f: 631, umbral: 0.8, hace: 6 },  // cuña de la voz
+  { out: '/bus/5', rta: 25, f: 631, umbral: 0.8, hace: 6 },  // cuña de la voz: tres acoples al ir subiendo (ring-out)
+  { out: '/bus/5', rta: 25, f: 1640, umbral: 0.86, hace: 6 },
+  { out: '/bus/5', rta: 25, f: 3150, umbral: 0.92, hace: 9 },
   { out: '/bus/3', rta: 23, f: 3548, umbral: 0.85, hace: 6 },
 ];
 function muescaEn(b, f, hace) {

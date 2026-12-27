@@ -101,6 +101,8 @@ El resto de este README es la referencia técnica.
   (en el móvil, arriba en horizontal) con M/S; abajo, la **barra de canales** con su medidor y mute para
   saltar a otro canal sin cerrar (se queda en la misma pestaña). También ‹ › en la cabecera o ← →.
   Las pestañas Gate/EQ/Compresor llevan un punto verde si ese bloque está encendido.
+  **Copiar a…** (cabecera) copia paso alto, gate, EQ o compresor a otros canales (p. ej. VOX 1 → VOX 2-4);
+  los canales con el mismo nombre llegan marcados. No copia ganancia ni phantom. Cada canal guarda su Deshacer.
   Mute (M), solo (S) y panorama por tira; buses, FX sends y Main LR.
 - **Toca el nombre de un canal** para abrir su panel:
   - Entrada: ganancia, 48V, polaridad, HPF.
@@ -221,6 +223,12 @@ estrecha de la XR18) en la **EQ de 6 bandas de esa salida**. Un par de mezclas e
 - Primer corte −6 dB; si el acople sigue, se profundiza de 3 en 3 hasta la profundidad máxima elegida.
 - **Ring-out en la prueba de sonido**: sin música, sube poco a poco el fader de una salida hasta que acople;
   el detector lo localiza y corta. Repite hasta tener margen, salida por salida.
+- **Ring-out guiado** (botón *Ring-out* de cada salida): la app sube sola el fader 1 dB cada 1,2 s, hasta
+  12 dB por encima del nivel de partida. Cada acople se corta con una muesca (aunque el panel esté en *Proponer*)
+  y el fader baja 4 dB; luego sigue. Para en el tope, tras 4 muescas o si ya no puede cortar más.
+  Al final dice dónde acopló, cuánto volumen se ganó y cuánto margen queda sobre tu nivel, y deja el fader en tu
+  nivel de antes o 6 dB bajo el acople si tu nivel estaba demasiado cerca. Si tocas el fader, sigues tú a mano.
+  Si el detector estaba apagado, se enciende solo para el ring-out y se vuelve a apagar.
 - Panel compacto: una fila por salida con sus 6 bandas de EQ como casillas. Naranja = muesca del detector
   (frecuencia y dB), gris = banda que usas tú (no se toca), vacía = libre. Los acoples pendientes aparecen en la fila.
 - Toca una muesca naranja para quitarla, o **Borrar todas las muescas**. Lo quitado no se vuelve a cortar

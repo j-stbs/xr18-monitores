@@ -349,7 +349,9 @@ function asistente(base, perfilId, ltas, niveles, state, toma = {}) {
   }
   notas.push(`Nivel medido: medio ${round(pct(0.5))} dBFS, picos ${round(pct(0.95))} dBFS.`);
   if (pct(0.95) > -3) notas.push('Los picos rozan 0 dBFS: baja un poco la ganancia de entrada.');
-  if (pct(0.5) < -40) notas.push('La señal llega baja: sube la ganancia de entrada antes de comprimir.');
+  // Por los picos y no por la media: con pausas (voz hablada) la media cae aunque la ganancia esté bien.
+  // −30: 12 dB por debajo del objetivo más prudente del asistente de ganancia (pico −18).
+  if (pct(0.95) < -30) notas.push('La señal llega baja: sube la ganancia de entrada antes de comprimir.');
 
   return { perfil: P.nombre, cambios, notas, resonancias: resonancias(ltas), sala: R };
 }
