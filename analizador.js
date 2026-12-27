@@ -164,12 +164,64 @@ const PERFILES = {
   voz: { nombre: 'Voz cantada', hpf: 100, presencia: 3500, ratio: 5, attack: 10, release: 120 },
   coros: { nombre: 'Coros', hpf: 140, presencia: 3000, ratio: 6, attack: 8, release: 100 },
   habla: { nombre: 'Voz hablada', hpf: 120, presencia: 3000, ratio: 4, attack: 15, release: 150 },
+  // Instrumentos (micrófono cercano o caja de inyección). ref: banda de referencia (el «cuerpo» del instrumento);
+  // en cada banda, «obj» es dónde suele quedar esa zona respecto a ref en un instrumento equilibrado (dB).
+  //  corte: si la zona pasa de obj, se corta en su pico · realce: si se queda corta, se realza en f
+  //  res: la resonancia más marcada de la zona · agudos: estante de agudos (realce si falta, corte si sobra)
+  // comp: umbral por picos (golpes) o por nivel medio; gate: puerta para probar (desmarcada).
+  bombo: { nombre: 'Bombo', inst: true, hpf: 30, ref: [40, 120], bandas: [
+    { n: 1, tipo: 'corte', rango: [250, 500], obj: -12, q: 1.4, max: 6, por: 'quitar caja' },
+    { n: 2, tipo: 'res', rango: [120, 1000] },
+    { n: 3, tipo: 'realce', f: 3500, rango: [2500, 5000], obj: -22, q: 1.2, max: 5, por: 'ataque (click)' }],
+    comp: { ratio: 4, attack: 25, release: 100, picos: true }, gate: { rango: 20, attack: 1, hold: 60, release: 150 } },
+  caja: { nombre: 'Caja', inst: true, hpf: 80, ref: [150, 400], bandas: [
+    { n: 1, tipo: 'realce', f: 200, rango: [150, 250], obj: 0, q: 1.4, max: 3, por: 'cuerpo' },
+    { n: 2, tipo: 'res', rango: [400, 1500] },
+    { n: 3, tipo: 'realce', f: 4500, rango: [3000, 6000], obj: -12, q: 1, max: 4, por: 'chasquido' }],
+    comp: { ratio: 4, attack: 10, release: 80, picos: true }, gate: { rango: 12, attack: 1, hold: 40, release: 100 } },
+  toms: { nombre: 'Tom', inst: true, hpf: 60, ref: [80, 250], bandas: [
+    { n: 1, tipo: 'corte', rango: [300, 700], obj: -8, q: 1.4, max: 6, por: 'quitar caja' },
+    { n: 2, tipo: 'res', rango: [700, 3000] },
+    { n: 3, tipo: 'realce', f: 4000, rango: [3000, 5000], obj: -18, q: 1.2, max: 4, por: 'ataque' }],
+    comp: { ratio: 3, attack: 15, release: 120, picos: true }, gate: { rango: 20, attack: 1, hold: 80, release: 250 } },
+  overheads: { nombre: 'Overheads / platos', inst: true, hpf: 180, ref: [1000, 8000], bandas: [
+    { n: 1, tipo: 'corte', rango: [250, 600], obj: 0, q: 1.2, max: 5, por: 'quitar barro' },
+    { n: 2, tipo: 'res', rango: [1500, 6000] },
+    { n: 4, tipo: 'agudos', f: 10000, rango: [10000, 14000], obj: -6, max: 3, por: 'brillo de platos' }],
+    comp: { ratio: 2, attack: 20, release: 150, picos: true, marcado: false } },
+  bajo: { nombre: 'Bajo', inst: true, hpf: 35, ref: [60, 250], bandas: [
+    { n: 1, tipo: 'corte', rango: [180, 350], obj: -3, q: 1.4, max: 5, por: 'quitar barro' },
+    { n: 2, tipo: 'res', rango: [350, 2500] },
+    { n: 3, tipo: 'realce', f: 900, rango: [700, 1200], obj: -12, q: 1.2, max: 4, por: 'definición de las notas' }],
+    comp: { ratio: 4, attack: 20, release: 150 } },
+  guitarra: { nombre: 'Guitarra eléctrica', inst: true, hpf: 90, ref: [300, 3000], bandas: [
+    { n: 1, tipo: 'corte', rango: [150, 350], obj: -2, q: 1.4, max: 5, por: 'quitar barro' },
+    { n: 2, tipo: 'res', rango: [1500, 5000] },
+    { n: 4, tipo: 'agudos', f: 8000, rango: [6000, 10000], obj: -18, max: 3, por: 'chisporroteo' }],
+    comp: { ratio: 2, attack: 20, release: 120, marcado: false } },
+  acustica: { nombre: 'Guitarra acústica', inst: true, hpf: 90, ref: [300, 3000], bandas: [
+    { n: 1, tipo: 'corte', rango: [100, 250], obj: 2, q: 1.6, max: 6, por: 'quitar retumbe (y acoples graves)' },
+    { n: 2, tipo: 'res', rango: [700, 2500] },
+    { n: 4, tipo: 'agudos', f: 10000, rango: [8000, 12000], obj: -16, max: 3, por: 'brillo de las cuerdas' }],
+    comp: { ratio: 3, attack: 10, release: 100 } },
+  teclado: { nombre: 'Teclado / piano', inst: true, hpf: 40, ref: [200, 2000], bandas: [
+    { n: 1, tipo: 'corte', rango: [250, 450], obj: 2, q: 1.2, max: 4, por: 'quitar barro' },
+    { n: 2, tipo: 'res', rango: [500, 5000] },
+    { n: 3, tipo: 'realce', f: 3000, rango: [2000, 5000], obj: -10, q: 1, max: 3, por: 'presencia' }],
+    comp: { ratio: 2, attack: 20, release: 150, marcado: false } },
+  viento: { nombre: 'Viento (saxo, trompeta, flauta)', inst: true, hpf: 120, ref: [500, 3000], bandas: [
+    { n: 1, tipo: 'corte', rango: [150, 350], obj: -6, q: 1.4, max: 5, por: 'quitar barro' },
+    { n: 2, tipo: 'res', rango: [500, 1500] },
+    { n: 3, tipo: 'realce', f: 3000, rango: [2000, 4000], obj: -6, q: 1, max: 3, por: 'presencia' },
+    { n: 4, tipo: 'agudos', f: 10000, rango: [8000, 12000], obj: -18, max: 3, por: 'aire' }],
+    comp: { ratio: 3, attack: 15, release: 120 } },
 };
 
 // ltas: espectro medio de la toma (dB). niveles: nivel del canal (dBFS) muestreado durante la toma.
 // toma: { frames, tiempos } espectros fotograma a fotograma, para analizar la sala.
 function asistente(base, perfilId, ltas, niveles, state, toma = {}) {
   const P = PERFILES[perfilId] || PERFILES.voz;
+  if (P.inst) return asistenteInstrumento(base, P, ltas, niveles);
   const habla = perfilId === 'habla';
   const R = sala(toma.frames, toma.tiempos);
   const viva = R?.estado === 'reverberante', media = R?.estado === 'media';
@@ -300,6 +352,90 @@ function asistente(base, perfilId, ltas, niveles, state, toma = {}) {
   if (pct(0.5) < -40) notas.push('La señal llega baja: sube la ganancia de entrada antes de comprimir.');
 
   return { perfil: P.nombre, cambios, notas, resonancias: resonancias(ltas), sala: R };
+}
+
+// Instrumentos: paso alto fijo, 3-4 bandas según PERFILES (pasos pequeños: es un punto de partida), compresor y,
+// en la batería, una puerta para probar.
+function asistenteInstrumento(base, P, ltas, niveles) {
+  const lv = niveles.filter((v) => v > -90).sort((a, b) => a - b);
+  // Los golpes (batería) dejan silencio entre medias: basta con que haya picos claros.
+  if (lv.length < 10 || (P.comp?.picos ? lv[Math.floor(lv.length * 0.95)] : lv[Math.floor(lv.length * 0.5)]) < -55) {
+    return { error: 'No llegó señal suficiente. Comprueba que esté sonando el instrumento por este canal y vuelve a intentarlo.' };
+  }
+  const pct = (p) => lv[Math.min(lv.length - 1, Math.floor(lv.length * p))];
+  const ref = bandAvg(ltas, P.ref[0], P.ref[1]);
+  const rel = (f1, f2) => bandAvg(ltas, f1, f2) - ref;
+  const picoEn = (f1, f2) => { let fi = idxOf(f1); for (let i = idxOf(f1); i <= idxOf(f2); i++) if (ltas[i] > ltas[fi]) fi = i; return FREQS[fi]; };
+  const cambios = [], notas = [];
+  cambios.push({ addr: base + '/preamp/hpon', value: 1, label: 'Filtro paso alto activado', grupo: 'Filtro' },
+    { addr: base + '/preamp/hpf', value: X.hpf(P.hpf), label: `Paso alto a ${P.hpf} Hz`, grupo: 'Filtro' });
+  if (P.hpf <= 40) notas.push(`Paso alto bajo (${P.hpf} Hz): solo quita lo que no se oye y ensucia; el cuerpo del ${P.nombre.toLowerCase()} queda intacto.`);
+  cambios.push({ addr: base + '/eq/on', value: 1, label: 'EQ activado', grupo: 'EQ' });
+  const band = (n, type, f, g, q, why) => {
+    const p = `${base}/eq/${n}`;
+    cambios.push({ addr: p + '/type', value: type, label: `Banda ${n}: ${['Low cut', 'Low shelf', 'paramétrico', 'vintage', 'high shelf', 'High cut'][type]}`, grupo: 'EQ', oculto: true },
+      { addr: p + '/f', value: X.freq(f), label: `Banda ${n}: ${hz(f)}`, grupo: 'EQ', oculto: true },
+      { addr: p + '/g', value: X.gain(g), label: `Banda ${n}: ${why} ${g > 0 ? '+' : ''}${g} dB en ${hz(f)}`, grupo: 'EQ' },
+      { addr: p + '/q', value: X.q(q), label: `Banda ${n}: Q ${q}`, grupo: 'EQ', oculto: true });
+  };
+  for (const B of P.bandas) {
+    const [f1, f2] = B.rango;
+    if (B.tipo === 'corte') {
+      const exceso = rel(f1, f2) - B.obj;
+      if (exceso > 1.5) band(B.n, 2, round(picoEn(f1, f2), 10), -clamp(round(exceso), 1.5, B.max), B.q, B.por);
+    } else if (B.tipo === 'realce') {
+      const falta = B.obj - rel(f1, f2);
+      if (falta > 2) band(B.n, 2, B.f, clamp(round(falta - 1), 1, B.max), B.q, B.por);
+    } else if (B.tipo === 'res') {
+      const r = resonancias(ltas, { fmin: f1, fmax: f2, max: 1 })[0];
+      if (r) band(B.n, 2, r.f, r.ganancia, r.q, 'resonancia');
+    } else if (B.tipo === 'agudos') {
+      const d = B.obj - rel(f1, f2);
+      if (d > 3) band(B.n, 4, B.f, clamp(round(d - 2), 1, B.max), 0.7, B.por);
+      else if (d < -4) band(B.n, 4, B.f, -clamp(round(-d - 2), 1, B.max), 0.7, B.por.startsWith('chisp') ? 'quitar chisporroteo' : 'suavizar agudos');
+    }
+  }
+  if (cambios.length === 3) notas.push('El EQ tonal ya está equilibrado: no se proponen cambios de bandas.');
+
+  // Compresor. Golpes: umbral bajo los picos para controlarlos, con ataque lento para que pase el golpe.
+  if (P.comp) {
+    const C = P.comp;
+    const thr = clamp(round(C.picos ? pct(0.97) - 8 : pct(0.7) - 3), -40, -6);
+    const ri = RATIOS.indexOf(C.ratio), r = C.ratio; // en PERFILES va la relación (4 = 4:1); la consola usa el índice
+    const mg = clamp(round((-thr) * (1 - 1 / r) * 0.3), 0, 8);
+    const m = C.marcado;
+    cambios.push(
+      { addr: base + '/dyn/on', value: 1, label: 'Compresor activado' + (m === false ? ' (opcional)' : ''), grupo: 'Compresor', marcado: m },
+      { addr: base + '/dyn/thr', value: X.thr(thr), label: `Umbral ${thr} dB`, grupo: 'Compresor', marcado: m },
+      { addr: base + '/dyn/ratio', value: ri, label: `Ratio ${r}:1`, grupo: 'Compresor', marcado: m },
+      { addr: base + '/dyn/attack', value: X.attack(C.attack), label: `Ataque ${C.attack} ms${C.picos ? ' (deja pasar el golpe)' : ''}`, grupo: 'Compresor', marcado: m },
+      { addr: base + '/dyn/release', value: X.release(C.release), label: `Release ${C.release} ms`, grupo: 'Compresor', marcado: m },
+      { addr: base + '/dyn/knee', value: X.knee(2), label: 'Knee 2', grupo: 'Compresor', oculto: true },
+      { addr: base + '/dyn/mgain', value: X.mgain(mg), label: `Ganancia de compensación +${mg} dB`, grupo: 'Compresor', marcado: m },
+    );
+    if (m === false) notas.push('El compresor llega desmarcado: en este instrumento suele bastar con poco o nada. Márcalo si los cambios de volumen molestan.');
+  }
+  // Puerta (batería): corta el sangrado de los demás tambores entre golpes. Desmarcada: hay que probarla.
+  if (P.gate) {
+    const piso = pct(0.15), golpe = pct(0.97), hueco = golpe - piso;
+    if (hueco >= 15) {
+      const G = P.gate, gthr = round(piso + hueco * 0.45);
+      cambios.push(
+        { addr: base + '/gate/on', value: 1, label: `Puerta: −${G.rango} dB entre golpes (umbral ${gthr} dB)`, grupo: 'Puerta', marcado: false },
+        { addr: base + '/gate/mode', value: 3, label: 'Modo puerta', grupo: 'Puerta', oculto: true },
+        { addr: base + '/gate/thr', value: X.gthr(gthr), label: '', grupo: 'Puerta', oculto: true },
+        { addr: base + '/gate/range', value: X.range(G.rango), label: '', grupo: 'Puerta', oculto: true },
+        { addr: base + '/gate/attack', value: X.attack(G.attack), label: '', grupo: 'Puerta', oculto: true },
+        { addr: base + '/gate/hold', value: X.hold(G.hold), label: '', grupo: 'Puerta', oculto: true },
+        { addr: base + '/gate/release', value: X.release(G.release), label: '', grupo: 'Puerta', oculto: true },
+      );
+      notas.push(`Entre golpes el micrófono queda ${round(hueco)} dB por debajo: la puerta (desmarcada) baja el sangrado de los demás tambores. Si se comen golpes suaves, baja su umbral.`);
+    } else notas.push('Entre golpes llega casi tanto sangrado como golpe: no se propone puerta (cortaría golpes). Acerca o reorienta el micrófono.');
+  }
+  notas.push(P.comp?.picos ? `Nivel medido: golpes ${round(pct(0.95))} dBFS, entre golpes ${round(pct(0.15))} dBFS.` : `Nivel medido: medio ${round(pct(0.5))} dBFS, picos ${round(pct(0.95))} dBFS.`);
+  if (pct(0.95) > -3) notas.push('Los picos rozan 0 dBFS: baja un poco la ganancia de entrada.');
+  if (pct(0.95) < -30) notas.push('La señal llega baja: sube la ganancia de entrada.');
+  return { perfil: P.nombre, cambios, notas, resonancias: resonancias(ltas), sala: null };
 }
 
 module.exports = { N, FREQS, toGrid, smooth, powerMean, resonancias, corteResonancia, asistente, sala, PERFILES };

@@ -239,15 +239,32 @@
         <tr><td><b>Gate</b></td><td>Puerta de ruido con su gráfica y el nivel en vivo.</td></tr>
         <tr><td><b>EQ</b></td><td>4 bandas: arrastra los puntos de colores. <b>Analizador</b> muestra el espectro del canal y marca las resonancias. <b>EQ 1 / EQ 2</b> guarda dos ecualizaciones por canal, por ejemplo «Voz principal» y «Ana» con el mismo micrófono.</td></tr>
         <tr><td><b>Compresor</b></td><td>Umbral, ratio, ataque, relajación… con gráfica de transferencia. También detección, señal de control (sidechain) con su filtro, e <b>inserción de un efecto</b> en el canal (por ejemplo un de-esser en la voz).</td></tr>
-        <tr><td><b>Asistente ✦</b></td><td>Elige un perfil (voz cantada, coros, voz hablada) y pulsa <i>Escuchar</i> mientras cantan o hablan. Propone paso alto, EQ y compresor, y eliges si va a <b>EQ 1</b> o <b>EQ 2</b>. Aplicas lo que quieras y se puede deshacer. Más abajo, <a href="#asistente-guion">el guion y las indicaciones en vivo</a>. Más abajo, <a href="#asistente-habla">el asistente con voz hablada</a>.</td></tr>
+        <tr><td><b>Asistente ✦</b></td><td>Elige un perfil (voces, batería o instrumentos; <a href="#asistente-instrumentos">ver la lista</a>) y pulsa <i>Escuchar</i> mientras cantan, hablan o tocan. Propone paso alto, EQ y compresor, y eliges si va a <b>EQ 1</b> o <b>EQ 2</b>. Aplicas lo que quieras y se puede deshacer. Más abajo, <a href="#asistente-guion">el guion y las indicaciones en vivo</a>. Más abajo, <a href="#asistente-habla">el asistente con voz hablada</a>.</td></tr>
         <tr><td><b>Asignar</b></td><td>A qué DCA y grupos de mute pertenece el canal, y si va a Main LR.</td></tr>
       </table>
       <p>Los puntos verdes en las pestañas indican qué bloques están encendidos. El nombre (hasta 16 letras) y el color del canal se cambian en la cabecera del editor y se guardan en la consola.</p>
+      <h3 id="asistente-instrumentos">Perfiles: voces e instrumentos</h3>
+      <p>El perfil se elige solo según el nombre del canal (por ejemplo <i>Kick</i> o <i>Bombo</i> → Bombo; <i>Keys</i> → Teclado; <i>Pastor</i> o <i>Speech</i> → Voz hablada). Si eliges otro, se recuerda para ese canal. Cada perfil parte de lo típico de ese instrumento y lo ajusta con lo que mide; es un punto de partida, y conviene escuchar antes de aplicar.</p>
+      <table class="tabla">
+        <tr><th>Perfil</th><th>Qué propone</th></tr>
+        <tr><td><b>Voz cantada, Coros, Voz hablada</b></td><td>Paso alto según la voz, quitar barro, resonancia, presencia o inteligibilidad, compresor. Con voz hablada, además, la sala (<a href="#asistente-habla">ver más abajo</a>).</td></tr>
+        <tr><td><b>Bombo</b></td><td>Paso alto a 30 Hz, quitar el sonido «a caja» (250–500 Hz), ataque o «click» (3–5 kHz), compresor que deja pasar el golpe, puerta desmarcada.</td></tr>
+        <tr><td><b>Caja</b></td><td>Paso alto a 80 Hz, cuerpo (200 Hz), resonancia o «ring», chasquido (4–5 kHz), compresor y puerta desmarcada.</td></tr>
+        <tr><td><b>Tom</b></td><td>Paso alto a 60 Hz, quitar el sonido «a caja» (300–700 Hz), ataque, compresor y puerta desmarcada.</td></tr>
+        <tr><td><b>Overheads / platos</b></td><td>Paso alto a 180 Hz, quitar barro, resonancia, brillo de los platos. Compresor desmarcado.</td></tr>
+        <tr><td><b>Bajo</b></td><td>Paso alto a 35 Hz, quitar barro (180–350 Hz), definición de las notas (900 Hz), compresor.</td></tr>
+        <tr><td><b>Guitarra eléctrica</b></td><td>Paso alto a 90 Hz, quitar barro, resonancia, chisporroteo de agudos (realzar o suavizar). Compresor desmarcado.</td></tr>
+        <tr><td><b>Guitarra acústica</b></td><td>Paso alto a 90 Hz, quitar el retumbe de la caja (100–250 Hz, donde suelen salir los acoples), resonancia, brillo de las cuerdas, compresor.</td></tr>
+        <tr><td><b>Teclado / piano</b></td><td>Paso alto a 40 Hz, quitar barro, resonancia, presencia. Compresor desmarcado.</td></tr>
+        <tr><td><b>Viento</b> (saxo, trompeta, flauta)</td><td>Paso alto a 120 Hz, quitar barro, resonancia, presencia, aire, compresor.</td></tr>
+      </table>
+      <p>En la batería, la <b>puerta</b> baja el sangrado de los demás tambores entre golpes. Llega desmarcada porque hay que probarla: si se come golpes suaves, baja su umbral en la pestaña Gate. Si entre golpes llega casi tanto sangrado como golpe, no se propone.</p>
+      <figure><img src="img/asistente-bombo.jpg" alt="Asistente con el perfil Bombo" loading="lazy"><figcaption>Perfil Bombo, elegido por el nombre del canal: qué tocar, la propuesta (paso alto, quitar el sonido «a caja», compresor) y la puerta desmarcada.</figcaption></figure>
       <h3 id="asistente-guion">Guion e indicaciones en vivo</h3>
       <ul>
-        <li><b>Qué decir o cantar</b>: antes de escuchar, el asistente muestra las frases que debe decir la persona (con voz hablada: cuatro frases cortas, con P y B para los golpes de aire, con S para las sibilantes, y una pausa entre ellas) o qué cantar (una estrofa y el estribillo; con coros, el estribillo juntos y una nota larga). Léeselas o enséñale la pantalla.</li>
+        <li><b>Qué decir o cantar</b>: antes de escuchar, el asistente muestra las frases que debe decir la persona (con voz hablada: cuatro frases cortas, con P y B para los golpes de aire, con S para las sibilantes, y una pausa entre ellas) o qué cantar (una estrofa y el estribillo; con coros, el estribillo juntos y una nota larga). Con instrumentos, qué tocar: en la batería, golpes sueltos y luego un ritmo; en el bajo, notas largas y la línea más fuerte; en guitarras y teclado, acordes y la parte más fuerte. Léeselas o enséñale la pantalla.</li>
         <li><b>Cuenta atrás</b>: al pulsar <i>Escuchar</i> cuenta 3, 2, 1 y empieza. La frase que toca se ilumina mientras escucha, como un apuntador.</li>
-        <li><b>Indicaciones en vivo</b>: antes de empezar, si llega señal por el canal. Durante la escucha, si <b>satura</b> (que se aleje o baja la ganancia), si <b>no llega voz</b> (¿micrófono encendido?, ¿canal correcto?), si <b>llega flojo</b> (que se acerque) o si va bien; con voz hablada, cuántas pausas ha detectado.</li>
+        <li><b>Indicaciones en vivo</b>: antes de empezar, si llega señal por el canal. Durante la escucha, si <b>satura</b> (que se aleje o baja la ganancia), si <b>no llega voz</b> o sonido (¿micrófono o cable conectado?, ¿canal correcto?), si <b>llega flojo</b> (que se acerque) o si va bien; con voz hablada, cuántas pausas ha detectado.</li>
         <li><b>Calidad de la toma</b>: al terminar dice si fue buena o si conviene repetir (saturó, poca señal, floja o pocas pausas). <b>Ajustar ganancia</b> abre el asistente de ganancia solo para ese canal.</li>
       </ul>
       <figure><img src="img/asistente-guion.jpg" alt="Asistente escuchando con el guion" loading="lazy"><figcaption>Escuchando voz hablada: la frase que toca, iluminada, y la indicación en vivo («Bien, sigue así · Pausas: 2»).</figcaption></figure>

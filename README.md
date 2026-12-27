@@ -175,10 +175,16 @@ El servidor analiza el espectro del canal abierto en el panel.
 - **EQ → Analizador**: espectro promediado detrás de la curva. Los picos que sobresalen salen marcados
   en rojo y como botones "Cortar −5 dB", que colocan una banda estrecha en esa frecuencia.
 - En la EQ y en el asistente, cada banda se dibuja en su color además de la curva total, para ver qué hace cada una.
-- **Asistente ✦**: elige perfil (voz cantada, coros, habla), pulsa *Escuchar* mientras el músico canta
+- **Asistente ✦**: elige perfil, pulsa *Escuchar* mientras el músico canta o toca
   (6–12 s) y revisa la propuesta de HPF, EQ y compresor. Desmarca lo que no quieras y aplica.
-  - Guion para quien prueba: frases a decir (voz hablada: con P y B, con S y pausas entre frases) o partes a
-    cantar. La frase que toca se ilumina mientras escucha, tras una cuenta atrás de 3 s.
+  - Perfiles: voces (voz cantada, coros, voz hablada), batería (bombo, caja, tom, overheads/platos) e
+    instrumentos (bajo, guitarra eléctrica, guitarra acústica, teclado/piano, viento). Cada uno tiene su
+    paso alto, las zonas de EQ típicas de ese instrumento y su compresor. En la batería, una puerta
+    desmarcada para probar; en overheads, guitarra eléctrica y teclado, el compresor llega desmarcado.
+  - El perfil se elige solo por el nombre del canal (Kick/Bombo, Snare/Caja, OH, Bass, Gtr, Keys, Sax,
+    Coros, Speech/Pastor, Vox…) y se recuerda el que elijas para cada canal.
+  - Guion para quien prueba: frases a decir (voz hablada: con P y B, con S y pausas entre frases), partes a
+    cantar o qué tocar (p. ej. bombo: golpes sueltos y luego un ritmo). La frase que toca se ilumina mientras escucha, tras una cuenta atrás de 3 s.
   - Indicaciones en vivo con el medidor del canal: si llega señal antes de empezar y, durante la escucha, si
     satura, si no llega voz, si llega flojo o si va bien (y las pausas detectadas con voz hablada).
   - Al terminar, la calidad de la toma (buena, saturó, poca señal, floja o pocas pausas) para saber si repetir.

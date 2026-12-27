@@ -685,6 +685,31 @@
           ['Sus seis hijos cantaban salmos con sencillez.', 2.4], ['', 0.8], ['Hoy leeremos juntos el capítulo tres.', 2.4]],
         voz: [['Una estrofa a su volumen normal', 4], ['El estribillo, como en la parte más fuerte', 4]],
         coros: [['El estribillo todos juntos, cada uno a su volumen', 5], ['Una nota larga en «aaa»', 3]],
+        bombo: [['Golpes sueltos, uno por segundo, como en la canción', 4], ['Un ritmo de la canción más fuerte', 4]],
+        caja: [['Golpes sueltos, a volumen de canción', 3], ['Un ritmo con caja y algún golpe fuerte', 5]],
+        toms: [['Golpes sueltos en este tom, a volumen de canción', 4], ['Un redoble por los toms', 4]],
+        overheads: [['Platos y charles, como en la canción', 4], ['Toda la batería: el ritmo más fuerte', 4]],
+        bajo: [['Notas largas, de grave a agudo', 4], ['La línea de la canción más fuerte', 4]],
+        guitarra: [['Acordes rasgueados con su sonido normal', 4], ['Un solo o el sonido más fuerte que use', 4]],
+        acustica: [['Acordes rasgueados, como en la canción', 4], ['Unas notas punteadas', 4]],
+        teclado: [['Acordes con la mano izquierda en los graves', 4], ['Una parte de la canción con el sonido normal', 4]],
+        viento: [['Una melodía a su volumen normal', 4], ['Notas largas, de grave a agudo', 4]],
+      };
+      // Perfiles: voces e instrumentos (los mismos nombres que PERFILES en analizador.js).
+      const PERFILES = [['Voces', [['voz', 'Voz cantada'], ['coros', 'Coros'], ['habla', 'Voz hablada']]],
+        ['Batería', [['bombo', 'Bombo'], ['caja', 'Caja'], ['toms', 'Tom'], ['overheads', 'Overheads / platos']]],
+        ['Instrumentos', [['bajo', 'Bajo'], ['guitarra', 'Guitarra eléctrica'], ['acustica', 'Guitarra acústica'], ['teclado', 'Teclado / piano'], ['viento', 'Viento (saxo, trompeta, flauta)']]]];
+      const GOLPES = new Set(['bombo', 'caja', 'toms']); // golpes sueltos: entre medias hay silencio
+      const esVoz = () => ['voz', 'coros', 'habla'].includes(perfil.value);
+      // Perfil propuesto según el nombre del canal (si no se eligió antes uno para este canal).
+      const porNombre = (n) => {
+        n = (n || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const R = [[/kick|bombo|bd\b/, 'bombo'], [/snare|caja|sn\b/, 'caja'], [/tom|floor|base\b/, 'toms'], [/oh\b|over|plato|cymb|hat|charles|ride/, 'overheads'],
+          [/bass|bajo/, 'bajo'], [/acus|acust|ac\.? ?gt|guit.*ac|ag\b/, 'acustica'], [/guit|gtr|gt\b|elec/, 'guitarra'],
+          [/key|tecl|piano|pno|synth|sint|org/, 'teclado'], [/sax|tromp|trump|tpt|flaut|flute|vient|horn|trombon|clarin/, 'viento'],
+          [/coro|choir|bvox|bv\b/, 'coros'], [/speech|habla|pastor|predic|anunc|locu|mc\b|host/, 'habla'], [/vox|voz|voice|vocal|cant|lead/, 'voz']];
+        for (const [re, id] of R) if (re.test(n)) return id;
+        return null;
       };
       const guion = () => {
         const g = GUION[perfil.value] || GUION.voz, tot = g.reduce((a, x) => a + x[1], 0);
@@ -692,12 +717,17 @@
         return g.map(([txt, d]) => { const it = { txt, ini: t / tot, fin: (t + d) / tot }; t += d; return it; });
       };
       const perfil = el('select');
-      [['voz', 'Voz cantada'], ['coros', 'Coros'], ['habla', 'Voz hablada']].forEach(([v, t]) => perfil.append(new Option(t, v)));
-      perfil.value = localStorage.getItem('asis-perfil') || 'voz';
+      for (const [g, ops] of PERFILES) { const og = el('optgroup'); og.label = g; ops.forEach(([v, t]) => og.append(new Option(t, v))); perfil.append(og); }
+      const validos = PERFILES.flatMap((g) => g[1].map((o) => o[0]));
+      const guardado = (k) => { try { const v = localStorage.getItem(k); return validos.includes(v) ? v : null; } catch { return null; } };
+      perfil.value = guardado('asis-perfil-' + ch) || porNombre(S.state[`/ch/${pad2(ch)}/config/name`]) || guardado('asis-perfil') || 'voz';
       const dur = el('select');
       [6, 8, 12].forEach((v) => dur.append(new Option(v + ' s', v)));
       dur.value = perfil.value === 'habla' ? '12' : '8'; // la voz hablada necesita pausas para medir la sala
-      perfil.onchange = () => { localStorage.setItem('asis-perfil', perfil.value); dur.value = perfil.value === 'habla' ? '12' : '8'; };
+      perfil.onchange = () => {
+        try { localStorage.setItem('asis-perfil-' + ch, perfil.value); localStorage.setItem('asis-perfil', perfil.value); } catch {}
+        dur.value = perfil.value === 'habla' ? '12' : '8';
+      };
       const go = el('button', 'primary', 'Escuchar');
       go.type = 'button';
       const gan = el('button', '', 'Ajustar ganancia');
@@ -758,7 +788,7 @@
         apunta.innerHTML = '';
         if (cuenta) { apunta.append(el('div', 'cuenta', String(cuenta)), el('p', 'note', 'Prepárate… empieza al llegar a cero.')); return; }
         const g = guion(), pr = busy ? r.progreso : -1;
-        apunta.append(el('small', '', busy ? 'Ahora:' : perfil.value === 'habla' ? 'Pide que diga, con una pausa entre frases:' : 'Pide que cante:'));
+        apunta.append(el('small', '', busy ? 'Ahora:' : perfil.value === 'habla' ? 'Pide que diga, con una pausa entre frases:' : esVoz() ? 'Pide que cante:' : 'Pide que toque:'));
         for (const it of g) {
           const act = pr >= it.ini && pr < it.fin, hecho = pr >= it.fin;
           const li = el('div', 'fr' + (act ? ' act' : '') + (hecho ? ' hecho' : '') + (it.txt ? '' : ' pausa'), it.txt || '(pausa)');
@@ -771,7 +801,7 @@
         if (!vivo.total) return null;
         const conVoz = vivo.voz / vivo.total;
         if (vivo.max > -1) return ['err', 'Saturó durante la toma: baja la ganancia (botón «Ajustar ganancia») y vuelve a escuchar.'];
-        if (conVoz < 0.35) return ['err', 'Hubo poca señal: que cante o hable durante todo el tiempo y repite.'];
+        if (conVoz < (GOLPES.has(perfil.value) ? 0.15 : 0.35)) return ['err', esVoz() ? 'Hubo poca señal: que cante o hable durante todo el tiempo y repite.' : 'Hubo poca señal: que toque durante todo el tiempo y repite.'];
         if (vivo.max < -30) return ['warn', 'Llegó flojo: acerca el micrófono o sube la ganancia y repite para una propuesta más fiable.'];
         if (perfil.value === 'habla' && vivo.pausas < 2) return ['warn', `Solo ${vivo.pausas} pausa${vivo.pausas === 1 ? '' : 's'} claras: la sala se mide en las pausas entre frases.`];
         return ['ok', `Toma buena ✓ · pico ${vivo.max.toFixed(0)} dB${perfil.value === 'habla' ? ` · ${vivo.pausas} pausas` : ''}`];
@@ -787,7 +817,7 @@
           vivoTxt.className = 'vivo ' + (q ? q[0] : '');
         }
         barIn.style.width = (busy ? r.progreso * 100 : r?.estado === 'listo' ? 100 : 0) + '%';
-        status.textContent = busy ? 'Escuchando… que canten o hablen con normalidad por este canal.'
+        status.textContent = busy ? (esVoz() ? 'Escuchando… que canten o hablen con normalidad por este canal.' : 'Escuchando… que toquen con normalidad por este canal.')
           : r?.estado === 'error' ? r.error
           : r?.estado === 'listo' ? `Propuesta para ${r.perfil}. Revisa, desmarca lo que no quieras y aplica.` : 'Pulsa Escuchar mientras suena el canal. El servidor analiza el espectro y la dinámica y propone un punto de partida.';
         status.classList.toggle('err', r?.estado === 'error');
@@ -796,7 +826,8 @@
         apply.hidden = eqFila.hidden = eqNota.hidden = false;
         if (shown === r) return;
         shown = r;
-        if (!sel.size) r.cambios.forEach((c) => { if (c.marcado !== false) sel.add(keyOf(c)); });
+        // Una casilla agrupa varios cambios (p. ej. todos los de la puerta): va desmarcada si alguno lo pide.
+        if (!sel.size) { const no = new Set(r.cambios.filter((c) => c.marcado === false).map(keyOf)); r.cambios.forEach((c) => { if (!no.has(keyOf(c))) sel.add(keyOf(c)); }); }
         list.innerHTML = '';
         if (r.sala) list.append(salaVista(r.sala));
         if (r.notas?.length) { const ul = el('ul', 'notas'); r.notas.forEach((n) => ul.append(el('li', '', n))); list.append(ul); }
@@ -855,7 +886,7 @@
         if (!busy && !cuenta) {
           if (!(r?.estado === 'listo' || r?.estado === 'error') || !vivo.total) {
             // Antes de escuchar: comprobar que llega señal.
-            vivoTxt.textContent = v > -50 ? (v > -3 ? 'Llega señal, pero satura: baja la ganancia antes de escuchar.' : 'Llega señal ✓ Cuando estén listos, pulsa Escuchar.') : 'Sin señal en este canal: pide que hablen o canten para comprobar el micrófono.';
+            vivoTxt.textContent = v > -50 ? (v > -3 ? 'Llega señal, pero satura: baja la ganancia antes de escuchar.' : 'Llega señal ✓ Cuando estén listos, pulsa Escuchar.') : esVoz() ? 'Sin señal en este canal: pide que hablen o canten para comprobar el micrófono.' : 'Sin señal en este canal: pide que toquen para comprobar el micrófono o la caja de inyección.';
             vivoTxt.className = 'vivo ' + (v > -3 ? 'err' : v > -50 ? 'ok' : '');
           }
           return;
@@ -871,10 +902,11 @@
         else if (v > vivo.env - 8) { vivo.pausa = 0; vivo.enPausa = false; }
         const pico1s = Math.max(...vivo.recientes);
         let t, k;
-        if (pico1s > -3) { t = '⚠ Satura: que se aleje un poco del micrófono o baja la ganancia.'; k = 'err'; }
-        else if (vivo.silencio >= 20) { t = 'No llega voz: ¿micrófono encendido? ¿Es el canal correcto?'; k = 'err'; }
-        else if (pico1s < -32 && vivo.silencio < 3) { t = 'Llega flojo: que se acerque al micrófono (un palmo) o sube la ganancia.'; k = 'warn'; }
-        else { t = perfil.value === 'habla' ? 'Bien, sigue así.' : 'Bien, sigue cantando así.'; k = 'ok'; }
+        const voz = esVoz(), golpes = GOLPES.has(perfil.value);
+        if (pico1s > -3) { t = voz ? '⚠ Satura: que se aleje un poco del micrófono o baja la ganancia.' : '⚠ Satura: baja la ganancia (o el volumen del instrumento/ampli).'; k = 'err'; }
+        else if (vivo.silencio >= (golpes ? 30 : 20)) { t = voz ? 'No llega voz: ¿micrófono encendido? ¿Es el canal correcto?' : 'No llega sonido: ¿micrófono o cable conectado? ¿Es el canal correcto?'; k = 'err'; }
+        else if (pico1s < -32 && vivo.silencio < 3) { t = voz ? 'Llega flojo: que se acerque al micrófono (un palmo) o sube la ganancia.' : 'Llega flojo: acerca el micrófono o sube la ganancia.'; k = 'warn'; }
+        else { t = perfil.value === 'habla' ? 'Bien, sigue así.' : voz ? 'Bien, sigue cantando así.' : 'Bien, sigue tocando así.'; k = 'ok'; }
         if (perfil.value === 'habla') t += ` · Pausas: ${vivo.pausas}`;
         vivoTxt.textContent = t;
         vivoTxt.className = 'vivo ' + k;
