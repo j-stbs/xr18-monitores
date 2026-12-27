@@ -104,19 +104,22 @@ El resto de este README es la referencia técnica.
   Mute (M), solo (S) y panorama por tira; buses, FX sends y Main LR.
 - **Toca el nombre de un canal** para abrir su panel:
   - Entrada: ganancia, 48V, polaridad, HPF.
-  - Entrada: medidor grande de nivel para ajustar la ganancia (zona recomendada de picos: −18 a −6 dB).
+  - Entrada: medidor grande de nivel para ajustar la ganancia (zona recomendada de picos: −18 a −6 dB) y acceso
+    directo al asistente de ganancia solo para ese canal (empieza a medir al abrirlo).
   - Gate y compresor, con gráfica de transferencia y el nivel en vivo. El compresor tiene todo lo de la consola:
     detección, envolvente, hold, señal de control (sidechain) con su filtro e inserción de un efecto (FX 1A–4B).
   - EQ de 4 bandas con curva (arrastra los puntos) y **RTA** del canal superpuesto.
   - Nombre y color del canal (se guardan en la consola).
 - **Editor de salidas** (toca el nombre de una mezcla o de Main LR, o *Herramientas → Salidas*): nombre y color,
-  fader y medidor, y tres pestañas:
+  fader y medidor, y estas pestañas:
+  - Envíos (solo mezclas 1–6): cuánto manda cada canal, el aux y los retornos de FX a esa mezcla, con su medidor,
+    el aviso de canal silenciado y el panorama si la mezcla es estéreo. Es lo mismo que ajusta el músico en su móvil.
   - EQ: paramétrica de 6 bandas con curva, analizador (RTA de esa salida) y las muescas del detector de acoples;
     o gráfica / TrueEQ de 31 bandas (`/eq/mode`, `/geq/20…20k`).
   - Compresor completo, como en los canales.
   - Inserción de un efecto (FX 1–4) en la salida, por ejemplo un GEQ o un limitador.
 - **Editor de efectos** (toca un retorno o un envío de FX, o *Herramientas → Efectos*): FX 1–4 con el tipo
-  (los 61 de la XR18, agrupados), el envío (master) y el retorno. Cada efecto se ve como el frente de un aparato
+  (los 61 de la XR18, agrupados), el envío (master), el retorno y cuánto manda cada canal a ese efecto. Cada efecto se ve como el frente de un aparato
   de rack: perillas, botones con LED, medidores y LED de entrada y salida del efecto (`/meters/3`, solo mientras el
   editor está abierto) y una pantalla que dibuja lo que hace: cola de la reverb (predelay y decaimiento), ecos del
   retardo con su realimentación, onda de la modulación a su velocidad, rotor del Leslie, semitonos del pitch o, en
@@ -136,7 +139,8 @@ En la cabecera, **Herramientas ▾** (☰ en el móvil):
   dispositivo. Al músico le aparece a pantalla completa hasta que pulsa *Entendido*; el técnico ve quién lo vio.
 - **Dispositivos**: quién está conectado, con qué equipo, en qué mezcla y desde cuándo, y qué mezclas no tienen a nadie.
 - **Asistente de ganancia**: mide el pico de cada entrada mientras tocan y propone la ganancia para dejarlo en
-  −12 dB (o −18 dB con más margen). Aplica solo a los canales marcados.
+  −12 dB (o −18 dB con más margen). Aplica solo a los canales marcados. También para un solo canal desde
+  el editor de canal (Entrada o Asistente): muestra solo ese y empieza a medir.
 - **Historial y deshacer**: cada cambio con quién lo hizo (técnico o la mezcla del músico) y un botón para
   deshacerlo. Un arrastre de fader es un solo cambio. También anota escenas cargadas y muescas del detector de acoples.
 - **Escenas** y **Grupos** (que ahora incluye los nombres de los grupos de mute).
@@ -172,7 +176,13 @@ El servidor analiza el espectro del canal abierto en el panel.
   en rojo y como botones "Cortar −5 dB", que colocan una banda estrecha en esa frecuencia.
 - En la EQ y en el asistente, cada banda se dibuja en su color además de la curva total, para ver qué hace cada una.
 - **Asistente ✦**: elige perfil (voz cantada, coros, habla), pulsa *Escuchar* mientras el músico canta
-  (4–20 s) y revisa la propuesta de HPF, EQ y compresor. Desmarca lo que no quieras y aplica.
+  (6–12 s) y revisa la propuesta de HPF, EQ y compresor. Desmarca lo que no quieras y aplica.
+  - Guion para quien prueba: frases a decir (voz hablada: con P y B, con S y pausas entre frases) o partes a
+    cantar. La frase que toca se ilumina mientras escucha, tras una cuenta atrás de 3 s.
+  - Indicaciones en vivo con el medidor del canal: si llega señal antes de empezar y, durante la escucha, si
+    satura, si no llega voz, si llega flojo o si va bien (y las pausas detectadas con voz hablada).
+  - Al terminar, la calidad de la toma (buena, saturó, poca señal, floja o pocas pausas) para saber si repetir.
+    Botón *Ajustar ganancia* para ese canal.
 - Tanto "Cortar" como "Aplicar" tienen **Deshacer** (vuelve a los valores de antes).
 - Es un punto de partida: escucha siempre el resultado.
 

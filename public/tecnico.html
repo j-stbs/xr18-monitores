@@ -216,6 +216,20 @@
   /* Asistente */
   .asbar { height: 8px; border-radius: 999px; background: var(--chip); overflow: hidden; }
   .asbar i { display: block; height: 100%; width: 0; background: var(--acc); border-radius: 999px; transition: width .3s; }
+  /* Asistente: apuntador con el guion, cuenta atrás e indicaciones en vivo */
+  .apunta { display: grid; gap: 4px; padding: 10px 12px; border-radius: 12px; background: var(--slot); border: 1px solid var(--line); }
+  .apunta small { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .apunta .fr { font-size: 15px; font-weight: 600; color: var(--text); padding: 3px 8px; border-radius: 8px; transition: background .15s, color .15s; }
+  .apunta .fr.pausa { font-size: 12px; font-weight: 500; color: var(--muted); font-style: italic; }
+  .apunta .fr.act { background: color-mix(in srgb, var(--acc) 22%, transparent); color: #fff; font-size: 18px; box-shadow: inset 3px 0 0 var(--acc); }
+  .apunta .fr.pausa.act { background: var(--chip); font-size: 14px; color: var(--text); box-shadow: inset 3px 0 0 var(--muted); }
+  .apunta .fr.hecho { color: var(--muted); }
+  .apunta .cuenta { font-size: 44px; font-weight: 800; color: var(--acc); text-align: center; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .vivobar { height: 6px; }
+  .vivobar i { transition: width .08s linear; background: var(--ok); }
+  .vivobar i.warm { background: var(--solo); } .vivobar i.hot { background: var(--mute); }
+  .vivo { margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); min-height: 1.3em; }
+  .vivo.ok { color: var(--ok); } .vivo.warn { color: var(--solo); } .vivo.err { color: var(--mute); }
   .prop { display: grid; gap: 6px; }
   .prop h4 { margin: 8px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
   .prop .chk { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 10px; background: var(--panel2); font-size: 14px; }

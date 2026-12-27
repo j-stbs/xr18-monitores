@@ -569,6 +569,11 @@
         box(param('Ganancia', `/headamp/${num}/gain`, lin(-12, 60), dbf), param('HPF', b + '/preamp/hpf', HPF, hz)),
         el('p', 'note', 'Ganancia y 48V corresponden a la entrada física ' + Number(num) + '. Cuidado con el 48V en micrófonos de cinta.'),
       );
+      const ag = el('button', '', 'Asistente de ganancia para este canal');
+      ag.type = 'button';
+      ag.title = 'Mide los picos de este canal mientras suena y propone la ganancia';
+      ag.onclick = () => openGanancia(Number(num));
+      body.append(rowOf(ag, el('span', 'note', 'Mide unos segundos mientras canta o toca fuerte y propone la ganancia para dejar los picos en −12 dB (o −18 dB).')));
     } else if (tab === 'gate') {
       const cv = el('canvas', 'graph');
       body.append(el('div', 'two'));
@@ -673,6 +678,19 @@
     } else {
       // ---- Asistente de punto de partida
       const ch = Number(num);
+      // Guion para la persona que prueba el micrófono: se ilumina la frase que toca según avanza la escucha.
+      // Voz hablada: frases con P/B (golpes de aire), con S (sibilantes) y pausas entre ellas (para medir la sala).
+      const GUION = {
+        habla: [['Buenos días a todos, bienvenidos.', 2.4], ['', 0.8], ['Pedro y Pablo compraron pan para papá.', 2.4], ['', 0.8],
+          ['Sus seis hijos cantaban salmos con sencillez.', 2.4], ['', 0.8], ['Hoy leeremos juntos el capítulo tres.', 2.4]],
+        voz: [['Una estrofa a su volumen normal', 4], ['El estribillo, como en la parte más fuerte', 4]],
+        coros: [['El estribillo todos juntos, cada uno a su volumen', 5], ['Una nota larga en «aaa»', 3]],
+      };
+      const guion = () => {
+        const g = GUION[perfil.value] || GUION.voz, tot = g.reduce((a, x) => a + x[1], 0);
+        let t = 0;
+        return g.map(([txt, d]) => { const it = { txt, ini: t / tot, fin: (t + d) / tot }; t += d; return it; });
+      };
       const perfil = el('select');
       [['voz', 'Voz cantada'], ['coros', 'Coros'], ['habla', 'Voz hablada']].forEach(([v, t]) => perfil.append(new Option(t, v)));
       perfil.value = localStorage.getItem('asis-perfil') || 'voz';
@@ -682,6 +700,16 @@
       perfil.onchange = () => { localStorage.setItem('asis-perfil', perfil.value); dur.value = perfil.value === 'habla' ? '12' : '8'; };
       const go = el('button', 'primary', 'Escuchar');
       go.type = 'button';
+      const gan = el('button', '', 'Ajustar ganancia');
+      gan.type = 'button';
+      gan.title = 'Asistente de ganancia solo para este canal';
+      gan.onclick = () => openGanancia(ch);
+      // Apuntador (guion) e indicaciones en vivo
+      const apunta = el('div', 'apunta'), vivoTxt = el('p', 'vivo'), vivoBar = el('div', 'asbar vivobar'), vivoIn = el('i');
+      vivoBar.append(vivoIn);
+      let cuenta = 0; // segundos de la cuenta atrás (0: no hay)
+      const vivo = { total: 0, voz: 0, max: -128, silencio: 0, env: -30, pausa: 0, pausas: 0, enPausa: false, recientes: [] };
+      const resetVivo = () => Object.assign(vivo, { total: 0, voz: 0, max: -128, silencio: 0, env: -30, pausa: 0, pausas: 0, enPausa: false, recientes: [] });
       const bar = el('div', 'asbar'), barIn = el('i');
       bar.append(barIn);
       const status = el('p', 'note');
@@ -726,10 +754,38 @@
         return st;
       };
       let shown = null;
+      const pintaGuion = (r, busy) => {
+        apunta.innerHTML = '';
+        if (cuenta) { apunta.append(el('div', 'cuenta', String(cuenta)), el('p', 'note', 'Prepárate… empieza al llegar a cero.')); return; }
+        const g = guion(), pr = busy ? r.progreso : -1;
+        apunta.append(el('small', '', busy ? 'Ahora:' : perfil.value === 'habla' ? 'Pide que diga, con una pausa entre frases:' : 'Pide que cante:'));
+        for (const it of g) {
+          const act = pr >= it.ini && pr < it.fin, hecho = pr >= it.fin;
+          const li = el('div', 'fr' + (act ? ' act' : '') + (hecho ? ' hecho' : '') + (it.txt ? '' : ' pausa'), it.txt || '(pausa)');
+          if (!busy && !it.txt) continue;
+          apunta.append(li);
+        }
+      };
+      // Calidad de la toma (con lo medido en vivo en este navegador).
+      const resumen = () => {
+        if (!vivo.total) return null;
+        const conVoz = vivo.voz / vivo.total;
+        if (vivo.max > -1) return ['err', 'Saturó durante la toma: baja la ganancia (botón «Ajustar ganancia») y vuelve a escuchar.'];
+        if (conVoz < 0.35) return ['err', 'Hubo poca señal: que cante o hable durante todo el tiempo y repite.'];
+        if (vivo.max < -30) return ['warn', 'Llegó flojo: acerca el micrófono o sube la ganancia y repite para una propuesta más fiable.'];
+        if (perfil.value === 'habla' && vivo.pausas < 2) return ['warn', `Solo ${vivo.pausas} pausa${vivo.pausas === 1 ? '' : 's'} claras: la sala se mide en las pausas entre frases.`];
+        return ['ok', `Toma buena ✓ · pico ${vivo.max.toFixed(0)} dB${perfil.value === 'habla' ? ` · ${vivo.pausas} pausas` : ''}`];
+      };
       asisPaint = () => {
         const r = S.asistente[ch];
         const busy = r?.estado === 'escuchando';
-        go.disabled = busy;
+        go.disabled = busy || !!cuenta;
+        pintaGuion(r, busy);
+        if (!busy && !cuenta && (r?.estado === 'listo' || r?.estado === 'error')) {
+          const q = resumen();
+          vivoTxt.textContent = q ? q[1] : '';
+          vivoTxt.className = 'vivo ' + (q ? q[0] : '');
+        }
         barIn.style.width = (busy ? r.progreso * 100 : r?.estado === 'listo' ? 100 : 0) + '%';
         status.textContent = busy ? 'Escuchando… que canten o hablen con normalidad por este canal.'
           : r?.estado === 'error' ? r.error
@@ -767,7 +823,18 @@
           }
         }
       };
-      go.onclick = () => { delete S.asistente[ch]; sel.clear(); XR.post('api/asistente', { canal: ch, perfil: perfil.value, segundos: Number(dur.value) }); asisPaint(); };
+      go.onclick = () => {
+        delete S.asistente[ch]; sel.clear(); resetVivo();
+        cuenta = 3; asisPaint();
+        const paso = () => {
+          cuenta--;
+          if (cuenta > 0) { asisPaint(); setTimeout(paso, 1000); return; }
+          XR.post('api/asistente', { canal: ch, perfil: perfil.value, segundos: Number(dur.value) });
+          asisPaint();
+        };
+        setTimeout(paso, 1000);
+      };
+      perfil.addEventListener('change', () => asisPaint());
       apply.onclick = () => { const r = S.asistente[ch]; if (r) XR.post('api/aplicar', { canal: ch, eq: destino(), cambios: selected(r).map(({ addr, value }) => ({ addr, value })) }); delete asisEq[ch]; };
       undo.onclick = () => XR.post('api/deshacer', { canal: ch });
       const labeled = (t, c) => { const l = el('label', 'sel-row'); l.append(el('span', '', t), c); return l; };
@@ -775,11 +842,44 @@
         el('div', 'two'),
       );
       const left = el('div', 'prms'), right = el('div', 'prms');
-      left.append(labeled('Perfil', perfil), labeled('Duración', dur), rowOf(go), bar, status, list, eqFila, eqNota, rowOf(apply, undo));
+      left.append(labeled('Perfil', perfil), labeled('Duración', dur), rowOf(go, gan), bar, apunta, vivoBar, vivoTxt, status, list, eqFila, eqNota, rowOf(apply, undo));
       paintEqSeg();
       right.append(cv, el('p', 'note', 'Cada color es una banda de la propuesta (el mismo color que en la lista). Línea discontinua: EQ actual; línea naranja: cómo quedaría en total. Detrás, el espectro del canal.'));
       body.firstChild.append(left, right);
-      redraw = () => drawEq(cv, b, { propuesta: propuesta(), sinPuntos: true, canal: ch });
+      const enVivo = () => {
+        const v = Math.max(...s.meter.map((i) => S.meters[i] ?? -128));
+        vivoIn.style.width = clamp((v + 60) / 60) * 100 + '%';
+        vivoIn.className = v > -3 ? 'hot' : v > -12 ? 'warm' : '';
+        const r = S.asistente[ch];
+        const busy = r?.estado === 'escuchando';
+        if (!busy && !cuenta) {
+          if (!(r?.estado === 'listo' || r?.estado === 'error') || !vivo.total) {
+            // Antes de escuchar: comprobar que llega señal.
+            vivoTxt.textContent = v > -50 ? (v > -3 ? 'Llega señal, pero satura: baja la ganancia antes de escuchar.' : 'Llega señal ✓ Cuando estén listos, pulsa Escuchar.') : 'Sin señal en este canal: pide que hablen o canten para comprobar el micrófono.';
+            vivoTxt.className = 'vivo ' + (v > -3 ? 'err' : v > -50 ? 'ok' : '');
+          }
+          return;
+        }
+        if (!busy) return;
+        vivo.total++;
+        vivo.recientes.push(v); if (vivo.recientes.length > 10) vivo.recientes.shift();
+        if (v > -50) { vivo.voz++; vivo.silencio = 0; } else vivo.silencio++;
+        vivo.max = Math.max(vivo.max, v);
+        if (v > -45) vivo.env = 0.9 * vivo.env + 0.1 * v;
+        // Pausa: el nivel cae 15 dB por debajo de la voz durante 300 ms o más.
+        if (v < vivo.env - 15) { if (++vivo.pausa === 3 && !vivo.enPausa) { vivo.enPausa = true; vivo.pausas++; } }
+        else if (v > vivo.env - 8) { vivo.pausa = 0; vivo.enPausa = false; }
+        const pico1s = Math.max(...vivo.recientes);
+        let t, k;
+        if (pico1s > -3) { t = '⚠ Satura: que se aleje un poco del micrófono o baja la ganancia.'; k = 'err'; }
+        else if (vivo.silencio >= 20) { t = 'No llega voz: ¿micrófono encendido? ¿Es el canal correcto?'; k = 'err'; }
+        else if (pico1s < -32 && vivo.silencio < 3) { t = 'Llega flojo: que se acerque al micrófono (un palmo) o sube la ganancia.'; k = 'warn'; }
+        else { t = perfil.value === 'habla' ? 'Bien, sigue así.' : 'Bien, sigue cantando así.'; k = 'ok'; }
+        if (perfil.value === 'habla') t += ` · Pausas: ${vivo.pausas}`;
+        vivoTxt.textContent = t;
+        vivoTxt.className = 'vivo ' + k;
+      };
+      redraw = () => { drawEq(cv, b, { propuesta: propuesta(), sinPuntos: true, canal: ch }); enVivo(); };
       var askRta = () => { if (dlg.open) XR.post('api/rta', { canal: ch }); };
       askRta();
       rtaTimer = setInterval(askRta, 4000);
@@ -839,7 +939,7 @@
   const geqEtiqueta = (f) => f.replace('k', 'k').replace('31.5', '31');
 
   // ---------------------------------------------------------------- Editor de salidas (Main LR y buses)
-  let salidaActual = null, salidaTab = 'eq';
+  let salidaActual = null, salidaTab = 'env';
   const SALIDAS = ['/lr', '/bus/1', '/bus/2', '/bus/3', '/bus/4', '/bus/5', '/bus/6'];
   const salidaNum = (b) => (b === '/lr' ? 0 : Number(b.slice(5)));
   const salidaNombre = (b) => (b === '/lr' ? 'Main LR' : XR.busName(salidaNum(b)));
@@ -849,6 +949,7 @@
     openSalida(SALIDAS[(i + d + SALIDAS.length) % SALIDAS.length], salidaTab);
   }
   function openSalida(b, tab = salidaTab) {
+    if (tab === 'env' && !salidaNum(b)) tab = 'eq'; // Main LR no tiene envíos (son los faders de los canales)
     current = null; fxActual = null; salidaActual = b; salidaTab = tab;
     reabrir = () => openSalida(salidaActual, salidaTab);
     const dlg = $('chDlg'), n = salidaNum(b);
@@ -874,13 +975,13 @@
     const main = el('div', 'chmain'), rowF = el('div', 'chfader');
     rowF.append(XR.row({ ...fopts, panAddr: null }));
     const tabs = el('div', 'tabs'), body = el('div', 'tabbody');
-    const T = { eq: 'EQ', dyn: 'Compresor', ins: 'Inserción' };
+    const T = { ...(n ? { env: 'Envíos' } : {}), eq: 'EQ', dyn: 'Compresor', ins: 'Inserción' };
     const PW = { eq: '/eq/on', dyn: '/dyn/on', ins: '/insert/on' };
     const dots = [];
     for (const [k, t] of Object.entries(T)) {
       const bt = el('button', k === tab ? 'sel' : '', t);
       bt.type = 'button';
-      const d = el('b', 'pw'); bt.append(d); dots.push([d, b + PW[k]]);
+      if (PW[k]) { const d = el('b', 'pw'); bt.append(d); dots.push([d, b + PW[k]]); }
       bt.onclick = () => openSalida(b, k);
       tabs.append(bt);
     }
@@ -892,7 +993,22 @@
     redraw = null;
     clearInterval(rtaTimer);
 
-    if (tab === 'eq') {
+    if (tab === 'env') {
+      // Cuánto manda cada canal, el aux y los retornos de FX a esta mezcla (lo mismo que ajusta el músico en su móvil).
+      // Con dos mezclas enlazadas en estéreo, los envíos y el panorama están en la impar.
+      const eb = linked(n) && n % 2 === 0 ? n - 1 : n, estereo = linked(n);
+      const grupos = XR.groupedStrips(() => true).map((g) => ({
+        nombre: g.nombre,
+        items: g.items.map((x) => XR.row({
+          name: XR.stripName(x), color: XR.stripColor(x), addr: `${x.base}/mix/${pad2(eb)}/level`, meter: x.meter,
+          panAddr: estereo ? `${x.base}/mix/${pad2(eb)}/pan` : null, muteAddr: x.base + '/mix/on',
+        })),
+      }));
+      body.append(
+        el('p', 'note', `Cuánto manda cada canal a ${salidaNombre(b)}${estereo ? ` (mezcla estéreo ${eb}-${eb + 1}, con panorama)` : ''}: lo mismo que ajusta el músico desde su móvil. «MUTE» indica un canal silenciado, que no llega a ninguna mezcla. El volumen general de la mezcla es su fader (a la izquierda; arriba en el móvil).`),
+        XR.list(grupos, 'env'),
+      );
+    } else if (tab === 'eq') {
       const modo = S.state[b + '/eq/mode'] ?? 0;
       const seg = el('div', 'seg');
       ['Paramétrica (6 bandas)', 'Gráfica (31 bandas)', 'TrueEQ (31 bandas)'].forEach((t, i) => {
@@ -1336,7 +1452,7 @@
       body.append(box(
         param('Envío (master)', `/fxsend/${f}/mix/fader`, (x) => x, (x) => XR.fmtDb(x) + ' dB', 0.75),
         rowOf(toggle('Envío ON', `/fxsend/${f}/mix/on`)),
-      ), el('p', 'note', `Cuánto manda cada canal a este efecto: elige «FX ${f} · ${fxName(f)}» en el selector de capa de arriba. El retorno (fader de la izquierda) es lo que se oye del efecto.`));
+      ), el('p', 'note', `Abajo, cuánto manda cada canal a este efecto (también con «FX ${f} · ${fxName(f)}» en el selector de capa de arriba). El retorno (fader de la izquierda) es lo que se oye del efecto.`));
     }
 
     if (!T) body.append(el('p', 'note', 'Esperando el tipo de efecto de la consola…'));
@@ -1344,6 +1460,14 @@
       body.append(frente(f, T, tipo, ins));
       if (T.g) body.append(el('p', 'note', 'Para este efecto no hay nombres ni unidades confirmados: se muestran los valores en bruto. Ajústalo de oído o con X AIR Edit.'));
       body.append(el('p', 'note', 'Perillas: arrastra arriba o abajo. Los LED de entrada y salida se encienden cuando entra señal al efecto y cuando sale de él.'));
+    }
+    // Envíos de los canales a este efecto (mix 07-10), salvo si está insertado (entonces no usa envíos).
+    if (T && !ins.length) {
+      const grupos = XR.groupedStrips((x) => x.kind === 'ch').map((g) => ({
+        nombre: g.nombre,
+        items: g.items.map((x) => XR.row({ name: XR.stripName(x), color: XR.stripColor(x), addr: `${x.base}/mix/${pad2(6 + f)}/level`, meter: x.meter, muteAddr: x.base + '/mix/on' })),
+      }));
+      body.append(el('h4', 'sub', 'Envíos de los canales a ' + fxName(f)), XR.list(grupos, 'fxenv'));
     }
     // Medidores de los efectos: el servidor los pide a la consola mientras este editor está abierto.
     const pedir = () => { if ($('chDlg').open && fxActual) XR.post('api/fxmedidores', {}); };
@@ -1975,9 +2099,11 @@
   const GAIN = { a: -12, b: 60 }; // rango del preamp de la XR18 (dB)
   const gainDb = (f) => GAIN.a + (GAIN.b - GAIN.a) * f;
   const gainF = (db) => (db - GAIN.a) / (GAIN.b - GAIN.a);
-  function openGanancia() {
+  // solo: número de canal (acceso directo desde la pestaña Entrada): solo ese canal, y empieza a medir.
+  function openGanancia(solo = 0) {
     const dlg = $('gainDlg');
     const N = 16;
+    let soloVer = solo;
     let picos = new Array(N).fill(-200), midiendo = false, desde = 0, objetivo = -12, timer = null;
     const marcados = new Set();
     const tocados = new Set(); // casillas que el técnico tocó a mano: no las reescribimos
@@ -2008,6 +2134,8 @@
       table.append(r);
       rows.push({ cb, fill, pk, c2, c3, c4, r });
     }
+    const verFilas = () => rows.forEach((R, i) => (R.r.style.display = soloVer && i !== soloVer - 1 ? 'none' : ''));
+    verFilas();
     const head = el('div', 'grow ghead');
     head.append(el('span'), el('span', '', 'Canal'), el('span', 'gbarh', 'Nivel (pico)'), el('span', 'gval', 'Pico'), el('span', 'gval gcur', 'Ganancia'), el('span', 'gprop', 'Propuesta'));
     const apply = el('button', '', 'Aplicar a los marcados');
@@ -2037,15 +2165,16 @@
         const pr = propuesta(i);
         R.c4.textContent = !pr ? (desde ? 'sin señal' : '') : Math.abs(pr.delta) < 1.5 ? 'bien ✓' : `${pr.nuevo > 0 ? '+' : ''}${pr.nuevo.toFixed(1)} (${pr.delta > 0 ? '+' : ''}${pr.delta.toFixed(1)})`;
         R.c4.className = 'gprop ' + (!pr ? 'muted' : Math.abs(pr.delta) < 1.5 ? 'ok' : pr.delta < 0 ? 'down' : 'up');
-        // Por defecto se marca lo que tiene señal y se aleja más de 1.5 dB del objetivo.
-        if (!tocados.has(i)) { const want = !!pr && Math.abs(pr.delta) >= 1.5; want ? marcados.add(i) : marcados.delete(i); }
+        // Por defecto se marca lo que tiene señal y se aleja más de 1.5 dB del objetivo (con un solo canal, solo ese).
+        if (!tocados.has(i)) { const want = !!pr && Math.abs(pr.delta) >= 1.5 && (!soloVer || i === soloVer - 1); want ? marcados.add(i) : marcados.delete(i); }
         R.cb.checked = marcados.has(i);
         R.cb.disabled = !pr;
         R.r.classList.toggle('off', !pr && !!desde);
       }
       const seg = desde ? Math.round(((midiendo ? now : desde.fin) - desde.t) / 1000) : 0;
-      status.textContent = midiendo ? `Midiendo… ${seg} s. Que cada músico toque/cante a su volumen más fuerte.`
-        : desde ? `Medido durante ${seg} s. Revisa las propuestas y pulsa Aplicar.` : 'Pide a todos que toquen o canten como en el momento más fuerte de una canción y pulsa Empezar.';
+      const quien = soloVer ? XR.stripName(S.strips[soloVer - 1]) : '';
+      status.textContent = midiendo ? (soloVer ? `Midiendo ${quien}… ${seg} s. Que cante o toque como en la parte más fuerte de una canción; pulsa Parar al terminar.` : `Midiendo… ${seg} s. Que cada músico toque/cante a su volumen más fuerte.`)
+        : desde ? `Medido durante ${seg} s. Revisa la propuesta y pulsa Aplicar.` : soloVer ? `Pide que cante o toque fuerte por ${quien} y pulsa Empezar.` : 'Pide a todos que toquen o canten como en el momento más fuerte de una canción y pulsa Empezar.';
       apply.disabled = midiendo || !marcados.size;
     }
     go.onclick = () => {
@@ -2063,14 +2192,22 @@
     const close = el('button', '', 'Cerrar');
     close.type = 'button';
     close.onclick = () => dlg.close();
-    const actions = rowOf(go, apply, el('span', 'sp'), close);
-    f.append(el('h2', '', 'Asistente de ganancia'), status, target, head, table, actions,
+    const todos = el('button', '', 'Ver todos los canales');
+    todos.type = 'button';
+    todos.hidden = !solo;
+    todos.onclick = () => { soloVer = 0; todos.hidden = true; titulo.textContent = 'Asistente de ganancia'; tocados.clear(); verFilas(); paint(); };
+    const actions = rowOf(go, apply, todos, el('span', 'sp'), close);
+    const titulo = el('h2', '', solo ? `Asistente de ganancia · ${XR.stripName(S.strips[solo - 1])}` : 'Asistente de ganancia');
+    f.append(titulo, status, target, head, table, actions,
       el('p', 'note', 'Ojo: las mezclas de monitores toman la señal después de la ganancia; al cambiarla también cambian los monitores. Mejor hacerlo en la prueba de sonido, antes de ajustar los monitores.'));
     dlg.append(f);
     dlg.showModal();
+    if (solo) go.onclick(); // acceso directo: empieza a medir ya
     paint();
-    timer = setInterval(() => { if (!dlg.open) { clearInterval(timer); return; } paint(); }, 100);
+    clearInterval(gainTimer);
+    timer = gainTimer = setInterval(() => { if (!dlg.open) { clearInterval(timer); return; } paint(); }, 100);
   }
+  let gainTimer = null;
 
   // ---------------------------------------------------------------- Historial y deshacer
   function nombreDe(base) {
