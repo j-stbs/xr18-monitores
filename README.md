@@ -5,7 +5,7 @@ Web para la Behringer XR18 con dos modos:
 - **Músicos** (`http://IP:8080`): cada uno ajusta **solo su propia mezcla de in-ears** desde el móvil.
   No pueden tocar el PA, los nombres, el procesado ni la mezcla de otro: el servidor bloquea cualquier otro cambio.
   Cada mezcla queda unida al móvil que la eligió; para entrar en una ocupada hay que pedir permiso.
-- **Técnico** (`http://IP:8080/tecnico`, con PIN): control completo, como la MIX-APP pero desde el navegador.
+- **Técnico** (`http://IP:8080/tecnico`, con PIN): control completo de la consola desde el navegador.
 
 El servidor cuenta como **un solo cliente** para la consola, se conecte quien se conecte.
 
@@ -15,18 +15,31 @@ El servidor cuenta como **un solo cliente** para la consola, se conecte quien se
 
 | Quién | Qué hace |
 |---|---|
-| **Quien instala** (una vez) | Descarga `XR18Web-Windows-….zip` de *Releases*, lo descomprime y ejecuta **Instalar.cmd**. Pregunta el PIN y el nombre en la red. |
+| **Quien instala** (una vez) | **Windows**: descarga [`XR18Web-Windows.zip`](https://github.com/j-stbs/xr18-monitores/releases/latest/download/XR18Web-Windows.zip), lo descomprime y ejecuta **Instalar.cmd**. **Mac**: descarga [`XR18Web-Mac.zip`](https://github.com/j-stbs/xr18-monitores/releases/latest/download/XR18Web-Mac.zip) y arrastra la app a Aplicaciones. Preguntan el PIN y el nombre en la red. |
 | **El día del servicio** | Enciende la XR18 y el PC. El servidor arranca solo. En la vista del servidor (acceso del escritorio), *Consola* debe decir **Conectada**. |
 | **Músicos** | Se conectan a la misma Wi-Fi que el PC y abren `mezcla.local/` (o la IP, o el QR). Eligen su mezcla y **arrastran** los faders. ★ fija sus canales arriba, ↶ deshace y *Mi mezcla* guarda y carga. |
 | **Técnico** | `mezcla.local/tecnico` + PIN. Capas LR / Mezclas / FX, páginas de canales y editor de canal (toca el nombre). En *Herramientas*: mensajes, dispositivos, ganancia, historial, escenas, grupos, salidas, efectos y ruteo. También **Acoples**. |
 | **Actualizar** | Cuando aparece «Nueva versión disponible en GitHub», pulsa *Actualizar ahora* fuera del servicio. Si la versión nueva falla, vuelve sola a la anterior. |
+
+### Qué está probado y qué no
+
+Probado con una XR18 real (firmware 1.16): conexión, mezclas, medidores, EQ, escenas y ruteo. Lo nuevo de la 1.1 se ha probado con el
+simulador, y la app de Mac en un equipo con Apple Silicon. **Sin probar todavía**:
+
+- con la consola real: la mezcla unida a cada móvil, las mezclas guardadas y grabar desde la app;
+- muchos móviles a la vez en un directo largo;
+- el instalador de la 1.1 en Windows, la app en un Mac con Intel y otras consolas de las series X AIR y M AIR.
+
+Pruébalo en un ensayo antes de un directo y guarda una escena de tu consola. Se ofrece tal cual, sin garantía (licencia MIT).
+Proyecto independiente, sin relación con Behringer: marcas, licencias de terceros y privacidad en [AVISOS.md](AVISOS.md).
 
 El resto de este README es la referencia técnica.
 
 ## Puesta en marcha
 
 1. El ordenador con Node.js tiene que estar en la misma red que la XR18. Lo ideal es un router dedicado
-   conectado a la XR18 por cable: la WiFi propia de la consola puede no dejar que los móviles vean el ordenador.
+   conectado a la XR18 por cable: cuando la consola crea su propia WiFi (*Access Point*), no deja que los equipos
+   conectados se comuniquen entre sí, y los móviles no llegan al ordenador.
 2. La primera vez se crea `config.json` con un PIN de 6 cifras al azar, que sale en la terminal. Cámbialo ahí si quieres (`"pinTecnico"`).
 3. En esta carpeta: `npm start` (mejor `caffeinate -i npm start` para que el Mac no se duerma).
 4. La terminal muestra las direcciones de músicos y técnico, y cada dispositivo que se conecta.
@@ -34,7 +47,7 @@ El resto de este README es la referencia técnica.
 ### En Windows 10/11 (instalador con arranque automático)
 
 1. En el Mac (o en cualquier equipo con Node.js): `npm run empaquetar:windows`.
-   Crea `dist/XR18Web-Windows-<versión>.zip` con la app y Node.js LTS para Windows (verificado con SHA-256).
+   Crea `dist/XR18Web-Windows.zip` con la app y Node.js LTS para Windows (verificado con SHA-256).
 2. En el PC con Windows: descomprimir el ZIP y doble clic en **Instalar.cmd** (pide permisos de administrador).
    El instalador pregunta el PIN, el nombre en la red (`mezcla` → `mezcla.local`), si evitar el reposo
    y si abrir la vista del servidor al iniciar sesión. Instrucciones para quien instala: `windows/LEEME.txt`.
@@ -46,6 +59,14 @@ El resto de este README es la referencia técnica.
    - una regla del cortafuegos que solo admite la red local, y el puerto 80, para que la dirección no lleve `:8080`;
    - el acceso «Monitores XR18 - Servidor» y una entrada en *Aplicaciones instaladas* (para desinstalar).
 4. Volver a ejecutar Instalar.cmd con un paquete nuevo actualiza la app y conserva la configuración y las escenas.
+
+### En Mac (app en la barra de menús)
+
+1. En un Mac con las herramientas de Apple: `npm run empaquetar:mac`. Crea `dist/XR18Web-Mac.zip` con «Monitores XR18.app» (Apple
+   Silicon e Intel), que lleva dentro Node.js LTS y el grabador USB compilado. Instrucciones para quien instala: `mac/LEEME.txt`.
+2. `mac/Monitores.swift` pregunta el PIN y el nombre, copia la app a `~/Library/Application Support/XR18Web/app` (ahí se actualiza
+   desde GitHub), lanza `servicio.js` con el puerto 80, evita el reposo y ofrece arrancar al iniciar sesión.
+3. Va firmada solo «ad hoc»: la primera vez hay que permitirla en *Ajustes del Sistema → Privacidad y seguridad*.
 
 ### Direcciones fáciles y vista del servidor
 
@@ -74,11 +95,12 @@ El resto de este README es la referencia técnica.
   - el servidor se reinicia y todas las pantallas se recargan solas;
   - si la versión nueva no arranca 3 veces seguidas, `servicio.js` **vuelve sola a la anterior**, avisa,
     y esa versión ya no se vuelve a ofrecer.
-- Solo se puede actualizar así cuando funciona como servicio. Una copia con `.git` (como la del Mac) se actualiza con `git pull`.
+- Solo se puede actualizar así cuando funciona como servicio o desde la app de Mac. Una copia con `.git` se actualiza con `git pull`.
 - **Publicar una versión**:
   1. sube `"version"` en package.json y haz un commit;
   2. crea la etiqueta `vX.Y.Z` y súbela con `git push --tags`;
-  3. crea la *release* en GitHub; el texto que pongas es el que se ve en el aviso.
+  3. crea la *release* en GitHub; el texto que pongas es el que se ve en el aviso. Adjunta `dist/XR18Web-Windows.zip` y
+     `dist/XR18Web-Mac.zip` con esos mismos nombres: los botones de descarga de la página apuntan a ellos.
 
   La etiqueta tiene que coincidir con package.json. Si no coincide, la actualización se rechaza.
 
@@ -321,7 +343,8 @@ Los nombres de canales, mezclas, grupos y escenas no se traducen.
 - Regenerar el video: `node herramientas/grabar-video.mjs` (macOS + Google Chrome; codifica con AVFoundation, sin ffmpeg).
   La banda sonora la sintetiza `herramientas/musica-video.mjs` (electrónica, 120 pulsaciones por minuto; los cortes de cámara caen a tiempo) y se une al video con `herramientas/unir-audio.swift`.
   Con instantes (`node herramientas/grabar-video.mjs 3 20 47`) solo saca fotogramas JPG en `dist/video-revision/` para revisar.
-- La página se publica aparte, porque el plan gratuito de GitHub no permite Pages en repositorios privados: `docs/` se copia en el repositorio público `j-stbs/xr18-monitores-manual` con `sh herramientas/publicar-manual.sh`.
+- La demo usa «Roulette», de Lorenzo's Music (CC BY 3.0). `herramientas/pistas-demo.mjs` prepara el fragmento de `docs/audio/`.
+- La página se publica aparte: `docs/` se copia en el repositorio público `j-stbs/xr18-monitores-manual` con `sh herramientas/publicar-manual.sh`.
   Ese repositorio solo contiene `docs/`.
 - `docs/` está marcado `export-ignore`: no viaja en los ZIP de las versiones ni en las actualizaciones.
 
@@ -361,7 +384,7 @@ En modo completo, además:
    propone el canal de la voz principal; con `--si` solo se hace si se indica el canal (`--voz 1`).
 
 Todo lo que cambia lo deja como estaba, también si se corta con Ctrl+C. Al final puede probar desde un
-teléfono conectado a la WiFi de la consola.
+teléfono conectado a la misma WiFi que el equipo.
 
 El informe queda en `informes/consola-…/informe.txt`. En la misma carpeta queda `copia-consola.json`, que
 también se puede subir como escena. Para volver a la copia:

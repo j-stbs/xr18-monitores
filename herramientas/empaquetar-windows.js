@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Crea el paquete de instalación para Windows: dist/XR18Web-Windows-<versión>.zip
+// Crea el paquete de instalación para Windows: dist/XR18Web-Windows.zip
 //   node herramientas/empaquetar-windows.js            (descarga Node.js LTS para Windows x64 y lo incluye)
 //   node herramientas/empaquetar-windows.js --sin-node (más pequeño: el instalador usará el Node.js del equipo o winget)
 // Contenido: Instalar.cmd, Desinstalar.cmd, LEEME.txt, instalador\*.ps1, app\ (la app) y node\node.exe.
@@ -51,7 +51,9 @@ async function nodeExe() {
   const e = upd.leerZip(zip).find((x) => x.nombre === `node-${v}-win-x64/node.exe`);
   if (!e) throw new Error('El ZIP de Node.js no contiene node.exe.');
   console.log(`  Node.js ${v} (LTS "${lts.lts}") verificado con SHA-256.`);
-  return { version: v, datos: e.datos() };
+  const lic = upd.leerZip(zip).find((x) => x.nombre === `node-${v}-win-x64/LICENSE`);
+  if (!lic) throw new Error('El ZIP de Node.js no contiene su licencia.');
+  return { version: v, datos: e.datos(), licencia: lic.datos() };
 }
 
 // ---- ZIP (escritura), deflate + CRC-32.
@@ -97,15 +99,16 @@ async function main() {
   poner('Desinstalar.cmd', win('Desinstalar.cmd'));
   poner('LEEME.txt', win('LEEME.txt'));
   poner('LICENCIA.txt', fs.readFileSync(path.join(RAIZ, 'LICENSE')));
+  poner('AVISOS.txt', fs.readFileSync(path.join(RAIZ, 'AVISOS.md')));
   poner('instalador/instalar.ps1', win('instalar.ps1'));
   poner('instalador/desinstalar.ps1', win('desinstalar.ps1'));
   const app = upd.archivosActuales().filter((r) => !['simulador.js'].includes(r));
   for (const rel of app) poner('app/' + rel, fs.readFileSync(path.join(RAIZ, rel)));
   console.log(`  App: ${app.length} archivos.`);
   if (SIN_NODE) console.log('  Sin node.exe (--sin-node).');
-  else { const n = await nodeExe(); poner('node/node.exe', n.datos); }
+  else { const n = await nodeExe(); poner('node/node.exe', n.datos); poner('node/LICENCIA-Node.txt', n.licencia); }
   fs.mkdirSync(DIST, { recursive: true });
-  const destino = path.join(DIST, carpeta + (SIN_NODE ? '-sin-node' : '') + '.zip');
+  const destino = path.join(DIST, 'XR18Web-Windows' + (SIN_NODE ? '-sin-node' : '') + '.zip'); // sin versión: el enlace de descarga de la página no cambia
   fs.writeFileSync(destino, crearZip(entradas));
   console.log(`\nListo: ${path.relative(RAIZ, destino)} (${(fs.statSync(destino).size / 1048576).toFixed(1)} MB)`);
   console.log('En Windows: descomprimir y ejecutar Instalar.cmd.');

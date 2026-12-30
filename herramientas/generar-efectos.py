@@ -2,36 +2,20 @@
 
 Uso: python3 herramientas/generar-efectos.py <carpeta con las fuentes> public/efectos.js
 
-La carpeta tiene que tener (descargados de GitHub):
+La carpeta tiene que tener (descargado de GitHub, licencia MIT):
   fxparams.json     https://github.com/JannesStroehlein/Patchbay/blob/main/src/Patchbay.EffectParamCodeGen/fxparams.json
-  XAirSetScene.h    https://github.com/pmaillot/X32-Behringer/blob/master/XAirSetScene.h
-  XAir_fxparse1.c   https://github.com/pmaillot/X32-Behringer/blob/master/XAir_fxparse1.c
+
+El tipo OSC de cada parámetro (entero o decimal) se deduce de ese archivo: los que solo tienen posiciones sueltas (0, 1, 2…)
+son enteros. El que manda es el que da la propia consola al responder (typeOf en server.js); esto solo es el valor de partida.
 """
 import json, re, sys
 D = sys.argv[1]
 OUT = sys.argv[2]
 fx = json.load(open(f'{D}/fxparams.json'))
 
-# Orden de los tipos (Maillot) y tipo OSC de cada parámetro, sacado del parser (cadena ",ffiii..." de cada caso,
-# o del comentario "N parameters f f i ..." cuando el caso no la tiene).
-MAIL = re.findall(r'"([^"]+)"', re.search(r'Xfxtyp4\[\] = \{(.*?)\};', open(f'{D}/XAirSetScene.h').read(), re.S).group(1))
-assert len(MAIL) == 61 == len(fx)
-CLAVE = {'3TAP': '_3TAP', '4TAP': '_4TAP', 'D/RV': 'D_RV', 'CR/R': 'CR_R', 'FL/R': 'FL_R', 'D/CR': 'D_CR', 'D/FL': 'D_FL'}
-xs, com, pend = {}, {}, []
-for l in open(f'{D}/XAir_fxparse1.c').read().split('\n'):
-  m = re.match(r'\s*case\s*\(?\s*(\w+)\s*\)?\s*:\s*(//.*)?', l)
-  if m:
-    pend.append(m.group(1))
-    c = re.search(r'(2\s*[xX]\s*)?(\d+)\s*parameters\s*([fi ]*)', m.group(2) or '')
-    if c: com[m.group(1)] = c.group(3).replace(' ', '') * (2 if c.group(1) else 1)
-  m2 = re.search(r"Xsprint\(buf,\s*k,\s*'s',\s*\"(,[a-z]+)\"\)", l)
-  if m2:
-    for q in pend: xs.setdefault(q, m2.group(1)[1:])
-  if re.search(r'\bbreak;', l): pend = []
-tipos = {}
-for i, ab in enumerate(MAIL):
-  k = CLAVE.get(ab, ab)
-  tipos[str(i)] = {'abbr': ab, 'types': xs.get(k) or com.get(k) or ''}
+# Abreviaturas que enseña la app, en el orden de /fx/N/type.
+IDS = """HALL AMBI RPLT ROOM CHAM PLAT VREV VRM GATE RVRS DLY 3TAP 4TAP CRS FLNG PHAS DIMC FILT ROTA PAN SUB D/RV CR/R FL/R D/CR D/FL MODD GEQ2 GEQ TEQ2 TEQ DES2 DES P1A P1A2 PQ5 PQ5S WAVD LIM CMB CMB2 FAC FAC1M FAC2 LEC LEC2 ULC ULC2 ENH2 ENH EXC2 EXC IMG EDI SON AMP2 AMP DRV2 DRV PIT2 PIT""".split()
+assert len(IDS) == 61 == len(fx)
 
 # Nombres de los efectos (orden de /fx/N/type), como en X AIR Edit.
 NOMBRES = ["Hall Reverb", "Ambience", "Rich Plate Reverb", "Room Reverb", "Chamber Reverb", "Plate Reverb",
@@ -47,17 +31,11 @@ NOMBRES = ["Hall Reverb", "Ambience", "Rich Plate Reverb", "Room Reverb", "Chamb
   "Dual Tube Stage", "Stereo Tube Stage", "Dual Pitch Shifter", "Stereo Pitch Shifter"]
 assert len(NOMBRES) == 61
 
-# Tipo OSC (i/f) de cada parámetro, del parser de Patrick-Gilles Maillot (XAir_fxparse1.c).
-T = {int(k): v['types'] for k, v in tipos.items()}
-T[9] = 'f' * 9
-T[27] = T[29] = 'f' * 64
-T[28] = T[30] = 'f' * 32
-T[40] = T[39] * 2
-T[43] = 'iffffff' * 2
-T[50] = T[51] * 2
-T[59] = 'ffffff' * 2
-# Datos de Patchbay que no coinciden con el parser: controles genéricos (sin nombres ni unidades).
-GENERICOS = {41: 'iffffff', 42: 'iffffff' * 2, 48: 'ffffffffiffffffffi'}
+# «Spread» y «Attack» son magnitudes continuas aunque tengan pocos pasos.
+def tipo(p): return 'i' if p['parameterName'] not in ('Spread', 'Attack', 'AttackA', 'AttackB', 'Attack A', 'Attack B') and p['minimum'] == 0 and p['steps'] == p['maximum'] + 1 and not p['unit'] and p['maximum'] <= 20 else 'f'
+T = {i: ''.join(tipo(p) for p in e.get('parameters', [])) for i, e in enumerate(fx)}
+# Efectos cuyos datos no cuadran con su versión doble o estéreo: controles genéricos (sin nombres ni unidades).
+GENERICOS = {41: T[43][:7], 42: T[43], 48: T[49] * 2}
 
 OPC = {
   'factor': ["1/4", "3/8", "1/2", "2/3", "1", "4/3", "3/2", "2", "3"],
@@ -87,7 +65,7 @@ OPC = {
 }
 
 def opciones(i, nombre, mn, mx):
-  ab = tipos[str(i)]['abbr']
+  ab = IDS[i]
   base = re.sub(r'\s*[AB]$', '', nombre.strip())
   if base.startswith('Factor') and mx == 8: return 'factor'
   if ab == 'MODD' and base == 'Factor': return 'retardo'
@@ -179,7 +157,7 @@ out = []
 for i, e in enumerate(fx):
   ty = GENERICOS.get(i) or T[i]
   if i in GENERICOS:
-    out.append({'id': tipos[str(i)]['abbr'], 'n': NOMBRES[i], 'g': 1, 'p': [['Parámetro %d' % (k + 1), 0, 1, 0, '', c, None] for k, c in enumerate(ty)]})
+    out.append({'id': IDS[i], 'n': NOMBRES[i], 'g': 1, 'p': [['Parámetro %d' % (k + 1), 0, 1, 0, '', c, None] for k, c in enumerate(ty)]})
     continue
   ps = e['parameters']
   assert len(ps) == len(ty), (i, len(ps), len(ty))
@@ -195,7 +173,7 @@ for i, e in enumerate(fx):
       nombre = humano(nombre)
     o = opciones(i, p['parameterName'], p['minimum'], p['maximum']) if ty[k] == 'i' else None
     lista.append([nombre, num(p['minimum']), num(p['maximum']), p['steps'], p['unit'], ty[k], o])
-  out.append({'id': tipos[str(i)]['abbr'], 'n': NOMBRES[i], 'p': lista})
+  out.append({'id': IDS[i], 'n': NOMBRES[i], 'p': lista})
 
 FAM = [["Reverberación", 0, 9], ["Retardo", 10, 12], ["Modulación", 13, 20], ["Combinados", 21, 26],
        ["Ecualizadores y de-esser", 27, 36], ["Dinámica", 37, 47], ["Color y otros", 48, 60]]
@@ -203,16 +181,14 @@ FAM = [["Reverberación", 0, 9], ["Retardo", 10, 12], ["Modulación", 13, 20], [
 cab = '''// Efectos de la XR18: los 61 tipos de /fx/N/type (en orden) y los parámetros /fx/N/par/01..64 de cada uno.
 // ARCHIVO GENERADO: no editar a mano.
 //
-// Fuentes:
-//  · Orden de los tipos, tipo OSC (i/f) de cada parámetro y nombres de las opciones: X32-Behringer de
-//    Patrick-Gilles Maillot (XAirSetScene.h y XAir_fxparse1.c), https://github.com/pmaillot/X32-Behringer
+// Fuente (la consola da el tipo de cada parámetro al responder, y ese es el que se usa):
 //  · Nombres, rangos, escala y unidades: Patchbay de Jannes Ströhlein (fxparams.json),
 //    https://github.com/JannesStroehlein/Patchbay. Licencia MIT:
 //      Copyright (c) 2024 Jannes Ströhlein. Permission is hereby granted, free of charge, to any person obtaining a
 //      copy of this software and associated documentation files, to deal in the Software without restriction,
 //      subject to the following condition: the above copyright notice and this permission notice shall be included
 //      in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY.
-//  Sin comprobar todavía con la consola: herramientas/probar-consola.js lo compara con la XR18.
+//  herramientas/probar-consola.js lo compara con la XR18 para los efectos que estén cargados.
 //
 // Cada parámetro: [nombre, mín, máx, pasos (negativo = escala logarítmica), unidad, tipo OSC 'f'|'i', opciones].
 // Los 'f' van normalizados 0..1 en la consola; los 'i' son enteros (índice de la opción, o mín..máx).

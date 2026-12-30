@@ -12,7 +12,8 @@
     "probar": "node herramientas/probar-consola.js",
     "grabar": "node herramientas/grabar-usb.js",
     "reparar": "node herramientas/reparar-grabacion.js",
-    "empaquetar:windows": "node herramientas/empaquetar-windows.js"
+    "empaquetar:windows": "node herramientas/empaquetar-windows.js",
+    "empaquetar:mac": "node herramientas/empaquetar-mac.js"
   },
   "license": "MIT",
   "engines": { "node": ">=18" }

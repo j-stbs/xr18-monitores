@@ -9,7 +9,6 @@ Instalar
 3. El instalador pregunta:
    - el PIN del técnico (de 4 a 8 cifras; mejor 6 o más);
    - el nombre en la red (por defecto "mezcla": se entrará con mezcla.local);
-   - un token de GitHub, solo si el repositorio es privado (si no, Enter);
    - si quieres evitar que el equipo entre en reposo (recomendado);
    - si quieres que la vista del servidor se abra al iniciar sesión.
 4. Al terminar se abre la vista del servidor con las direcciones y un código QR.
@@ -26,7 +25,7 @@ Qué queda instalado
 
 Cómo entran los músicos
 -----------------------
-Conectados a la misma Wi-Fi que el PC, escriben en el navegador:
+Conectados a la misma Wi-Fi que el PC (la del router; la que crea la propia XR18 no sirve), escriben en el navegador:
     mezcla.local/        (iPhone, iPad, Mac, Windows; muchos Android)
     o la dirección con números que muestra la vista del servidor (sirve en todos)
 o escanean el QR de la vista del servidor. Para el técnico se añade /tecnico al final.
@@ -38,12 +37,6 @@ Si el equipo tiene internet, el servidor mira cada 6 horas si hay una versión n
 Si la hay, avisa en la vista del técnico y en la del servidor. Solo se instala cuando se pulsa "Actualizar ahora".
 Se guarda una copia de la versión anterior y, si la nueva no arranca, se vuelve a ella automáticamente.
 Volver a ejecutar Instalar.cmd con un paquete nuevo también actualiza, y conserva la configuración y las escenas.
-
-Solo si el repositorio es privado, el PC necesita un token de GitHub de solo lectura para ver las versiones:
-  1. En GitHub: Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.
-  2. Repository access: "Only select repositories" → el repositorio xr18-monitores.
-  3. Permissions → Contents: "Read-only". Nada más.
-  4. Copia el token (empieza por github_pat_), vuelve a ejecutar Instalar.cmd y pégalo cuando lo pida.
 
 Manual completo: https://j-stbs.github.io/xr18-monitores-manual/manual.html
 

@@ -11,13 +11,14 @@ const DISPOSITIVO = process.env.XR_AUDIO || 'XR18';
 const pad2 = (n) => String(n).padStart(2, '0');
 const dB = (x) => (x > 0 ? 20 * Math.log10(x) : -Infinity);
 const CONSEJOS = {
-  permiso: 'En ese Mac: Ajustes del sistema → Privacidad y seguridad → Micrófono, activa la app desde la que se lanza (Terminal), ciérrala del todo y vuelve a abrirla. Desde la terminal de un editor puede no funcionar: usa Terminal.',
+  permiso: 'En ese Mac: Ajustes del sistema → Privacidad y seguridad → Micrófono, activa «Monitores XR18» (o la app desde la que se lanza, como Terminal), ciérrala del todo y vuelve a abrirla. Desde la terminal de un editor puede no funcionar: usa Terminal.',
   dispositivo: 'Comprueba el cable USB y que la consola esté encendida (Configuración de Audio MIDI tiene que mostrar «X18/XR18»).',
   canales: 'La interfaz USB de la consola parece estar en modo 2×2. En los ajustes de X AIR Edit, ponla en 18×18.',
 };
 
 let compilando = null;
 function compilar(avisar = () => {}) {
+  if (process.env.XR_GRABADOR && fs.existsSync(process.env.XR_GRABADOR)) { fs.mkdirSync(BASE, { recursive: true }); return Promise.resolve(process.env.XR_GRABADOR); } // la app de Mac lo trae compilado
   const bin = path.join(BASE, '.grabador');
   fs.mkdirSync(BASE, { recursive: true });
   if (fs.existsSync(bin) && fs.statSync(bin).mtimeMs > fs.statSync(FUENTE).mtimeMs) return Promise.resolve(bin);

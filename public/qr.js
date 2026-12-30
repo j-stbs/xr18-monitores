@@ -1,5 +1,6 @@
 // Generador de códigos QR sin dependencias (modo byte, corrección M, versiones 1–10: hasta 213 bytes).
-// Basado en el algoritmo de referencia de Nayuki (MIT). Uso en el navegador: XRQR.svg('http://…').
+// Basado en QR Code generator library, Copyright (c) Project Nayuki, licencia MIT (texto completo en AVISOS.md):
+// https://www.nayuki.io/page/qr-code-generator-library . Uso en el navegador: XRQR.svg('http://…').
 (function (raiz) {
   'use strict';
   const ECC_M = [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26];

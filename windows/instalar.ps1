@@ -147,12 +147,9 @@ try {
     $repo = Preguntar 'Repositorio de GitHub para avisar de versiones nuevas (usuario/repo, Enter para omitir)' ''
     if ($repo -match '^[\w.-]+/[\w.-]+$') { Poner $cfg 'github' $repo }
   }
-  # Solo un repositorio privado necesita un token de GitHub (de solo lectura) para ver las versiones nuevas.
-  # Con uno público no hace falta: Enter para omitirlo.
-  if ($cfg.github -or $pkgRepo) {
-    $hayToken = -not [string]::IsNullOrWhiteSpace([string]$cfg.githubToken)
-    $msg = if ($hayToken) { 'Token de GitHub para las actualizaciones (Enter para mantener el actual, "-" para quitarlo)' } else { 'Token de GitHub, solo si el repositorio es privado (Enter para omitir)' }
-    $tok = Preguntar $msg ''
+  # El repositorio es público y no hace falta token. Solo se pregunta si una instalación anterior guardó uno.
+  if (-not [string]::IsNullOrWhiteSpace([string]$cfg.githubToken)) {
+    $tok = Preguntar 'Hay un token de GitHub guardado y ya no hace falta ("-" para quitarlo, Enter para mantenerlo)' ''
     if ($tok -eq '-') { $cfg.PSObject.Properties.Remove('githubToken') }
     elseif ($tok -match '^(github_pat_|ghp_)[A-Za-z0-9_]+$') { Poner $cfg 'githubToken' $tok }
     elseif ($tok -ne '') { Aviso 'Eso no parece un token de GitHub (empieza por github_pat_): no se ha guardado.' }
@@ -240,7 +237,7 @@ try {
       $UrlSrv = "http://localhost:$($estado.puerto)/servidor"
     }
     Write-Host ''
-    Write-Host '  Músicos (desde la Wi-Fi de la consola):' -ForegroundColor White
+    Write-Host '  Músicos (en la misma Wi-Fi que este equipo):' -ForegroundColor White
     if ($estado.direcciones.nombre) { Write-Host "     $($estado.direcciones.nombre)/" -ForegroundColor Green }
     foreach ($ip in $estado.direcciones.ips) { Write-Host "     $($ip.url)/   ($($ip.iface))" }
     Write-Host '  Técnico: lo mismo + /tecnico' -ForegroundColor White

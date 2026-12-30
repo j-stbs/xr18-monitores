@@ -1,16 +1,14 @@
 // Efectos de la XR18: los 61 tipos de /fx/N/type (en orden) y los parámetros /fx/N/par/01..64 de cada uno.
 // ARCHIVO GENERADO: no editar a mano.
 //
-// Fuentes:
-//  · Orden de los tipos, tipo OSC (i/f) de cada parámetro y nombres de las opciones: X32-Behringer de
-//    Patrick-Gilles Maillot (XAirSetScene.h y XAir_fxparse1.c), https://github.com/pmaillot/X32-Behringer
+// Fuente (la consola da el tipo de cada parámetro al responder, y ese es el que se usa):
 //  · Nombres, rangos, escala y unidades: Patchbay de Jannes Ströhlein (fxparams.json),
 //    https://github.com/JannesStroehlein/Patchbay. Licencia MIT:
 //      Copyright (c) 2024 Jannes Ströhlein. Permission is hereby granted, free of charge, to any person obtaining a
 //      copy of this software and associated documentation files, to deal in the Software without restriction,
 //      subject to the following condition: the above copyright notice and this permission notice shall be included
 //      in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY.
-//  Sin comprobar todavía con la consola: herramientas/probar-consola.js lo compara con la XR18.
+//  herramientas/probar-consola.js lo compara con la XR18 para los efectos que estén cargados.
 //
 // Cada parámetro: [nombre, mín, máx, pasos (negativo = escala logarítmica), unidad, tipo OSC 'f'|'i', opciones].
 // Los 'f' van normalizados 0..1 en la consola; los 'i' son enteros (índice de la opción, o mín..máx).

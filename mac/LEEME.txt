@@ -1,0 +1,47 @@
+MONITORES XR18 · Instalación en Mac
+===================================
+(English below)
+
+Hace falta macOS 13.5 o posterior. Sirve para Apple Silicon y para Intel.
+
+Instalar
+--------
+1. Arrastra "Monitores XR18" a la carpeta Aplicaciones.
+2. Ábrela desde Aplicaciones. macOS la bloquea la primera vez, porque la app no lleva la firma de pago de Apple:
+   - pulsa "Aceptar" u "OK" en el aviso (no la muevas a la papelera);
+   - ve a Ajustes del Sistema → Privacidad y seguridad, baja hasta "Seguridad" y pulsa "Abrir igualmente".
+3. Escribe el PIN del técnico y el nombre en la red (por defecto "mezcla": se entrará con mezcla.local).
+4. Si macOS pregunta si la app puede buscar dispositivos en tu red local, pulsa "Permitir". Sin eso no encuentra la consola.
+5. Se abre la vista del servidor, con la dirección y el código QR para los músicos.
+
+La app queda en la barra de menús, arriba a la derecha (tres faders). Desde ahí se abre la vista del servidor,
+se cambia el PIN o se para. Mientras funciona, el Mac no se duerme solo; no cierres la tapa.
+
+Grabar por USB: la primera vez que pulses "Grabar" en la vista del técnico, macOS pide permiso para el micrófono. Acéptalo.
+
+Actualizar: la app avisa cuando hay una versión nueva en GitHub y se actualiza desde la vista del servidor.
+También puedes descargar el paquete nuevo y sustituir la app en Aplicaciones. El PIN, las escenas y las mezclas se conservan.
+
+Desinstalar: menú de la app → quita "Arrancar al iniciar sesión" → "Salir". Después, arrastra la app a la papelera.
+Los datos están en ~/Library/Application Support/XR18Web (configuración, escenas y grabaciones).
+
+Manual: https://j-stbs.github.io/xr18-monitores-manual/manual.html
+
+
+XR18 MONITORS · Installing on a Mac
+===================================
+Needs macOS 13.5 or later, on Apple Silicon or Intel.
+
+1. Drag "Monitores XR18" to your Applications folder.
+2. Open it from Applications. macOS blocks it the first time because the app doesn't carry Apple's paid signature:
+   - dismiss the warning (don't move the app to the Trash);
+   - go to System Settings → Privacy & Security, scroll to "Security" and click "Open Anyway".
+3. Enter the engineer's PIN and the network name (the default is "mezcla": musicians open mezcla.local).
+4. If macOS asks whether the app can find devices on your local network, click "Allow". It can't find the console without it.
+5. The server view opens with the address and the QR code for the musicians.
+
+The app lives in the menu bar (three faders). It keeps the Mac awake while it runs; don't close the lid.
+Uninstall: turn off "Start at login" in its menu, quit, and drag the app to the Trash. Your data stays in
+~/Library/Application Support/XR18Web.
+
+Guide: https://j-stbs.github.io/xr18-monitores-manual/en/manual.html

@@ -1476,7 +1476,7 @@ async function telefono() {
   const ipUrl = crudo.redMac ? `http://${crudo.redMac.ip}${PUERTO_WEB === 80 ? '' : ':' + PUERTO_WEB}` : '';
   out('   Esta es la prueba que confirma que los móviles de los músicos llegan al servidor a través de la WiFi');
   out('   de la consola (algunos puntos de acceso aíslan a los clientes entre sí).');
-  const quiere = await preguntar(`\n¿Probar ahora con un teléfono conectado a la WiFi de la consola? [s/N] `);
+  const quiere = await preguntar(`\n¿Probar ahora con un teléfono conectado a la misma WiFi que este equipo? [s/N] `);
   if (quiere !== 's' && quiere !== 'si' && quiere !== 'sí') { res('omitido', 'Prueba con teléfono no hecha.'); return; }
   out(`   En el teléfono abre:  ${url}`);
   out(`   Si no abre, prueba:   ${ipUrl}`);

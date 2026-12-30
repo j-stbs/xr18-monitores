@@ -1,5 +1,5 @@
 'use strict';
-// Supervisor del servidor: lo usa el servicio de Windows (tarea programada que arranca con el equipo).
+// Supervisor del servidor: lo usan el servicio de Windows (tarea programada que arranca con el equipo) y la app de Mac.
 //   node servicio.js --datos "C:\ProgramData\XR18Web"
 // - Guarda config.json, datos.json, escenas y el registro en la carpeta de datos (no en la de la app).
 // - Si el servidor se cae, lo vuelve a lanzar (esperando cada vez un poco más, hasta 30 s).
@@ -97,6 +97,8 @@ function parar() {
 process.on('SIGINT', parar);
 process.on('SIGTERM', parar);
 process.on('SIGBREAK', parar);
+// La app de Mac deja abierta la entrada: si se cierra de golpe, este proceso también termina.
+if (process.env.XR_PADRE === '1') { process.stdin.on('end', parar).on('close', parar).on('error', parar); process.stdin.resume(); }
 
 escribir(`Servicio iniciado. Datos en ${DATOS}`);
 lanzar();

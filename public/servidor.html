@@ -70,7 +70,7 @@
   <section class="card entrar">
     <div style="display:grid;gap:10px">
       <h2>Para entrar desde el móvil o la tableta</h2>
-      <p class="nota">Conéctate a la Wi-Fi de la consola y escribe en el navegador:</p>
+      <p class="nota">Conéctate a la misma Wi-Fi que este equipo y escribe en el navegador:</p>
       <div class="url" id="urlNombre"></div>
       <div class="alt" id="urlIp"></div>
       <p class="nota" id="notaUrl"></p>
@@ -162,7 +162,7 @@
     if (d.pinPorDefecto) avisos.push(['mal', 'El PIN del técnico sigue siendo 1234. Cámbialo en config.json (carpeta de datos) o vuelve a ejecutar el instalador.']);
     if (!d.tecnico) avisos.push(['', 'La vista del técnico está desactivada: falta "pinTecnico" en config.json.']);
     if (d.puerto !== d.puertoPedido) avisos.push(['', `El puerto ${d.puertoPedido} estaba ocupado por otro programa: se usa el ${d.puerto}. Las direcciones llevan «:${d.puerto}».`]);
-    if (!d.direcciones.ips.length) avisos.push(['mal', 'Este equipo no tiene red. Conéctalo a la Wi-Fi de la consola (o por cable).']);
+    if (!d.direcciones.ips.length) avisos.push(['mal', 'Este equipo no tiene red. Conéctalo al router de la consola, por Wi-Fi o por cable.']);
     $('avisos').innerHTML = avisos.map(([c, t]) => `<div class="aviso ${c}">${esc(t)}</div>`).join('');
 
     // --- Direcciones
@@ -187,7 +187,7 @@
       <dt>IP</dt><dd>${esc(c.ip || '—')}</dd>
       <dt>Firmware</dt><dd>${esc(c.firmware || '—')}</dd>
       <dt>Última respuesta</dt><dd>${hace(c.vista)}</dd>` : '')
-      + (c.conectada ? '' : '<dt>Consejo</dt><dd>Comprueba que este equipo está en la Wi-Fi de la consola (o en su misma red por cable).</dd>');
+      + (c.conectada ? '' : '<dt>Consejo</dt><dd>Comprueba que este equipo y la consola están conectados al mismo router.</dd>');
 
     // --- Dispositivos
     const devs = d.dispositivos;
