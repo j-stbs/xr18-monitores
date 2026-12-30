@@ -9,6 +9,9 @@ capturas/
 # Informes de herramientas/probar-consola.js (incluyen una copia de la consola)
 informes/
 
+# Grabaciones por USB de herramientas/grabar-usb.js (audio privado)
+grabaciones/
+
 # Paquete para Windows generado por herramientas/empaquetar-windows.js
 dist/
 

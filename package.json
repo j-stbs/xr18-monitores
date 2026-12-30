@@ -10,6 +10,7 @@
     "servicio": "node servicio.js",
     "simulador": "node simulador.js",
     "probar": "node herramientas/probar-consola.js",
+    "grabar": "node herramientas/grabar-usb.js",
     "empaquetar:windows": "node herramientas/empaquetar-windows.js"
   },
   "license": "MIT"

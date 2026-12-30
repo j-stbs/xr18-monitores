@@ -281,6 +281,11 @@ estrecha de la XR18) en la **EQ de 6 bandas de esa salida**. Un par de mezclas e
 
 - El manual está en `docs/index.html`, con capturas en `docs/img/`. El video se genera a partir de `docs/video/index.html`, una animación de 1920×1080
   dirigida por el tiempo. Para verla, abre ese archivo en el navegador; `?t=40` empieza en el segundo 40.
+- Grabar por USB (macOS, sin ffmpeg): `npm run grabar`, desde Terminal, con el Mac conectado a la consola por USB y a su
+  red. Pone los canales 1–16 «después de la EQ» en USB 1–16 y Main L/R en 17/18, graba un WAV de 24 bits por canal en
+  `grabaciones/` (no se sube a git) y con Ctrl+C lo cierra y devuelve el ruteo USB que había. Opciones: `--minutos 90`,
+  `--canales 3-11,main`, `--configurar` (solo preparar la consola, para grabar con otro programa), `--restaurar`,
+  `--dejar`, `--sin-consola`, `--ip`. Unos 9 GB por hora con los 18 canales. La primera vez macOS pide permiso de micrófono.
 - Regenerar el video: `node herramientas/grabar-video.mjs` (macOS + Google Chrome; codifica con AVFoundation, sin ffmpeg).
   La banda sonora la sintetiza `herramientas/musica-video.mjs` (órgano de tubos con un ostinato minimalista y un crescendo, de estilo cinematográfico; acordes alineados con las escenas) y se une al video con `herramientas/unir-audio.swift`.
   Con instantes (`node herramientas/grabar-video.mjs 3 20 47`) solo saca fotogramas PNG en `dist/video-revision/` para revisar.
