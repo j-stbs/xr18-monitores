@@ -17,7 +17,7 @@ El servidor cuenta como **un solo cliente** para la consola, se conecte quien se
 | **Quien instala** (una vez) | Descarga `XR18Web-Windows-….zip` de *Releases*, lo descomprime y ejecuta **Instalar.cmd**. Pregunta PIN, nombre en la red y token de GitHub. |
 | **El día del servicio** | Enciende la XR18 y el PC. El servidor arranca solo. En la vista del servidor (acceso del escritorio), *Consola* debe decir **Conectada**. |
 | **Músicos** | Se conectan a la Wi-Fi de la consola y abren `mezcla.local/` (o la IP, o el QR). Eligen su mezcla y **arrastran** los faders. ★ fija sus canales arriba. |
-| **Técnico** | `mezcla.local/tecnico` + PIN. Capas LR / Mezclas / FX, páginas de canales y editor de canal (toca el nombre). En *Herramientas*: mensajes, dispositivos, ganancia, historial, escenas, grupos, salidas, efectos y ruteo Ultranet. También **Acoples**. |
+| **Técnico** | `mezcla.local/tecnico` + PIN. Capas LR / Mezclas / FX, páginas de canales y editor de canal (toca el nombre). En *Herramientas*: mensajes, dispositivos, ganancia, historial, escenas, grupos, salidas, efectos y ruteo. También **Acoples**. |
 | **Actualizar** | Cuando aparece «Nueva versión disponible en GitHub», pulsa *Actualizar ahora* fuera del servicio. Si la versión nueva falla, vuelve sola a la anterior. |
 
 El resto de este README es la referencia técnica.
@@ -154,7 +154,14 @@ En la cabecera, **Herramientas ▾** (☰ en el móvil):
 - **Historial y deshacer**: cada cambio con quién lo hizo (técnico o la mezcla del músico) y un botón para
   deshacerlo. Un arrastre de fader es un solo cambio. También anota escenas cargadas y muescas del detector de acoples.
 - **Escenas** y **Grupos** (que ahora incluye los nombres de los grupos de mute).
-- **Ultranet (DN4816-O)**: qué sale por cada una de las 16 salidas Ultranet (`/routing/p16/01–16/src` y `/pos`), con
+- **Ruteo** (como In/Out de X AIR Edit), con pestañas:
+  - *Entradas*: de qué entrada toma cada canal (`/ch/NN/config/insrc`), o si toma un retorno USB (`preamp/rtnsw` y
+    `config/rtnsrc`). Pregunta antes de cambiar un canal con señal.
+  - *USB*: qué manda la consola al ordenador por los 18 canales USB (`/routing/usb`), con un preajuste para grabar.
+  - *Salidas Aux* (`/routing/aux`) y *Main y auriculares* (`/routing/main`).
+  - Las direcciones vienen de la documentación de la comunidad: `npm run probar` las lee y las comprueba
+    (apartados 3b y 8a). Los retornos USB de los FX 1–4 no están en la página.
+- **Ruteo → Ultranet (DN4816-O)**: qué sale por cada una de las 16 salidas Ultranet (`/routing/p16/01–16/src` y `/pos`), con
   el nivel de cada salida (`/meters/5`) y un preajuste para in-ears (Mezclas 1–6 en 1–6, Main L/R en 7–8). Con una
   Midas DN4816-O son 16 salidas XLR. No añade mezclas. La tabla de fuentes está en `public/ultranet.js` y
   `npm run probar` la comprueba con la consola (salidas 15 y 16).
@@ -171,7 +178,7 @@ Además:
 
 Botón **Escenas**: guarda la escena actual con un nombre, la descarga como archivo (`.xr18.json`), sube un archivo
 descargado antes y la carga en la consola. Al cargar eliges qué partes aplicar: nombres y colores, Main LR,
-mezclas de monitores, procesado de canales, procesado de las salidas (EQ, GEQ, compresor e inserción), efectos, ganancia y 48V (desmarcado por defecto) y los grupos,
+mezclas de monitores, procesado de canales, procesado de las salidas (EQ, GEQ, compresor e inserción), efectos, ganancia y 48V (desmarcado por defecto), ruteo (desmarcado por defecto) y los grupos,
 EQ 1/EQ 2 y qué ve cada músico (de la app). Antes de cargar se guarda sola una copia "Antes de cargar…" para poder volver atrás (se conservan las 5 más recientes; las escenas guardadas a mano no se borran).
 Las escenas viven en la carpeta `escenas/` junto al servidor (o `XR_ESCENAS`). Son de esta app: no son los
 snapshots internos de la XR18 ni los `.scn` de X AIR Edit.

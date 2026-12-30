@@ -372,9 +372,22 @@
   .unfila small { font-size: 12px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
   .unfila.cab { background: none; padding-top: 0; padding-bottom: 0; }
   .unfila.cab span { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  /* Pestaña Entradas (canal, entrada, entrada/USB, retorno USB, nivel) y Main / auriculares */
+  .unfila.ent { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, .9fr) minmax(0, .8fr) minmax(60px, .6fr); }
+  .unfila.mainr { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(90px, .8fr) 58px; }
+  .unfila .unnom { font-size: 14px; font-weight: 600; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .unfila select:disabled { opacity: .45; }
+  .ruteotabs { margin: 4px 0 10px; }
+  #unDlg .note + .warn { margin-top: 0; }
   @media (max-width: 640px) {
     .unfila { grid-template-columns: 28px minmax(0, 1fr) 54px; }
     .unfila .unpos { grid-column: 2; } .unfila .unbar { grid-column: 2; } .unfila.cab { display: none; }
+    .unfila.ent { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .unfila.ent .unnom { grid-column: 1 / -1; } .unfila.ent .unbar { grid-column: auto; }
+    .unfila.mainr { grid-template-columns: minmax(0, 1fr) 54px; }
+    .unfila.mainr .unnom, .unfila.mainr select { grid-column: 1 / -1; } .unfila.mainr .unbar { grid-column: 1; }
+    .ruteotabs { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+    .ruteotabs button { flex: none; padding: 8px 12px; }
   }
   .histlist { display: grid; gap: 4px; max-height: 60dvh; overflow-y: auto; }
   .hist { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 8px 12px; border-radius: 10px; background: var(--panel2); }

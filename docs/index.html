@@ -352,15 +352,26 @@
       <figure><img src="img/historial.jpg" alt="Historial de cambios" loading="lazy"></figure>
       <h3>Grupos</h3>
       <p>Crea y nombra los grupos de canales (Batería, Voces…) que ven técnico y músicos, y los nombres de los 4 grupos de mute.</p>
+      <h3 id="ruteo">Ruteo: entradas, USB y salidas</h3>
+      <p><b>Herramientas → Ruteo</b> elige qué entra en cada canal y qué sale por cada salida, como la página In/Out de X AIR Edit. Tiene cinco pestañas:</p>
+      <ul>
+        <li><b>Entradas</b>: qué conector toma cada canal. Si un cable va a otro conector, se cambia aquí. También puedes hacer que un canal tome un <b>retorno USB</b>, para ensayar con una grabación. Si el canal tiene señal, la app pregunta antes.</li>
+        <li><b>USB</b>: qué manda la consola al ordenador por cada canal USB. <b>Preajuste para grabar</b> manda los canales 1–16 sin EQ ni fader, y Main L/R en 17/18.</li>
+        <li><b>Ultranet</b>: las 16 salidas del puerto Ultranet (abajo).</li>
+        <li><b>Salidas Aux</b>: las 6 salidas de monitores. De fábrica, cada una saca su Mezcla. Si un músico no se oye, mira aquí que su salida tenga su mezcla.</li>
+        <li><b>Main y auriculares</b>: qué sale por el Main y por los auriculares.</li>
+      </ul>
+      <figure><img src="img/ruteo.jpg" alt="Ruteo, pestaña Entradas" loading="lazy"><figcaption>Pestaña Entradas: el conector de cada canal y su nivel.</figcaption></figure>
+      <div class="nota"><b>Antes de usarla en un servicio</b>, ejecuta las pruebas con la consola. «Línea 17/18» y «Apagada» están por confirmar.</div>
       <h3 id="ultranet">Ultranet (Midas DN4816-O)</h3>
-      <p>La XR18 tiene un puerto <b>ULTRANET</b> con 16 salidas digitales. Con una <b>Midas DN4816-O</b> conectada por cable de red, se convierten en 16 salidas XLR junto al escenario; también sirven para mezcladores personales P16. <b>Herramientas → Ultranet (DN4816-O)</b> elige qué sale por cada una:</p>
+      <p>La XR18 tiene un puerto <b>ULTRANET</b> con 16 salidas digitales. Con una <b>Midas DN4816-O</b> conectada por cable de red, se convierten en 16 salidas XLR junto al escenario; también sirven para mezcladores personales P16. <b>Herramientas → Ruteo → Ultranet</b> elige qué sale por cada una:</p>
       <ul>
         <li><b>Fuente</b>: un canal, una mezcla, el Main, los retornos de FX o el USB. La salida 1 de la tabla es la salida XLR 1 de la caja.</li>
         <li><b>Punto</b>: para un canal, dónde se toma la señal (entrada, antes o después de la EQ, antes o después del fader; «con mute» se calla al silenciar el canal).</li>
         <li><b>Preajuste in-ears</b>: Mezclas 1–6 en las salidas 1–6 y Main L/R en la 7 y la 8. Conecta ahí los transmisores de in-ears: lo que cada músico ajusta en su móvil sale igual.</li>
         <li>Cada salida tiene su medidor, para ver que llega señal.</li>
       </ul>
-      <p>No añade mezclas: siguen siendo las 6 de la consola. El ruteo se guarda en las escenas («Ruteo Ultranet»).</p>
+      <p>No añade mezclas: siguen siendo las 6 de la consola. El ruteo se guarda en las escenas, en la parte «Ruteo».</p>
       <figure><img src="img/ultranet.jpg" alt="Ruteo Ultranet" loading="lazy"><figcaption>Preajuste in-ears: las mezclas salen por las salidas 1–6 de la DN4816-O.</figcaption></figure>
       <div class="nota"><b>Antes de usarla en un servicio</b>, ejecuta las pruebas con la consola: comprueban que la lista de fuentes coincide con tu XR18.</div>
     </section>
@@ -403,7 +414,7 @@
         <li>procesado de las salidas (EQ, EQ gráfica, compresor e inserción);</li>
         <li>efectos (tipo y ajustes de FX 1–4);</li>
         <li>ganancia y 48V (desmarcado por defecto, por seguridad);</li>
-        <li>el ruteo Ultranet;</li>
+        <li>el ruteo: entradas, USB, Ultranet y salidas (desmarcado por defecto, porque puede dejar canales o salidas en silencio);</li>
         <li>los grupos de la app y qué ve cada músico.</li>
       </ul>
       <p>Antes de cargar, se guarda sola una copia «Antes de cargar…» para poder volver atrás. Se conservan las 5 copias más recientes y las anteriores se borran solas; las escenas que guardas tú no se borran nunca. Después de cargar, la app vuelve a leer la consola, reenvía lo que no haya llegado y lo indica en el registro de la vista del servidor.</p>

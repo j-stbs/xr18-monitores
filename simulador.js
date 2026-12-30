@@ -59,6 +59,13 @@ names.forEach((_, i) => {
 put('/-stat/rta/source', 'i', 0);
 // Ruteo Ultranet: por defecto, canales 1-16 antes del fader.
 for (let o = 1; o <= 16; o++) { put(`/routing/p16/${pad2(o)}/src`, 'i', o - 1); put(`/routing/p16/${pad2(o)}/pos`, 'i', 8); }
+// Resto del ruteo (valores de fábrica): cada canal toma su entrada; USB 1-16 los canales y 17/18 Aux; Aux 1-6 las
+// mezclas; Main y auriculares, Main LR.
+for (let c = 1; c <= 16; c++) { put(`/ch/${pad2(c)}/config/insrc`, 'i', c - 1); put(`/ch/${pad2(c)}/config/rtnsrc`, 'i', c - 1); put(`/ch/${pad2(c)}/preamp/rtnsw`, 'i', 0); }
+put('/rtn/aux/config/rtnsrc', 'i', 8); put('/rtn/aux/preamp/rtnsw', 'i', 0);
+for (let u = 1; u <= 18; u++) { put(`/routing/usb/${pad2(u)}/src`, 'i', u - 1); put(`/routing/usb/${pad2(u)}/pos`, 'i', 2); }
+for (let k = 1; k <= 6; k++) { put(`/routing/aux/${pad2(k)}/src`, 'i', 25 + k); put(`/routing/aux/${pad2(k)}/pos`, 'i', 10); }
+put('/routing/main/01/src', 'i', 0); put('/routing/main/02/src', 'i', 0);
 // Efectos: los 4 de fábrica (Vintage Room, Hall, Modulation Delay, Dimensional Chorus). Al cambiar el tipo, los
 // parámetros vuelven a sus valores por defecto y cambian de tipo OSC (como en la consola).
 function fxPorDefecto(f, t) {
@@ -213,7 +220,8 @@ setInterval(() => {
     }
     m5.push(Math.max(-128, v));
   }
-  for (let i = 0; i < 18; i++) m5.push(-128);
+  // 18 USB (según su ruteo; sin tener en cuenta el punto) y auriculares.
+  for (let u = 1; u <= 18; u++) { const src = s[`/routing/usb/${pad2(u)}/src`]?.value ?? u - 1; m5.push(src < 38 ? m1[src] : -128); }
   m5.push(m1[36], m1[37]);
   // /meters/3: por cada FX, 2 de entrada, 10 internos y 2 de salida. La entrada es el envío (o el canal
   // donde está insertado); en los de dinámica, el primer interno simula la reducción de ganancia.

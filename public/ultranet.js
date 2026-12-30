@@ -1,4 +1,5 @@
-// Ruteo Ultranet de la XR18: qué sale por cada una de las 16 salidas Ultranet (P16 o una Midas DN4816-O).
+// Ruteo de la XR18. Sobre todo Ultranet: qué sale por cada una de las 16 salidas Ultranet (P16 o una Midas DN4816-O);
+// al final, el resto del ruteo (entradas, USB, salidas Aux, Main y auriculares).
 //   /routing/p16/01..16/src  fuente (entero 0-55)
 //   /routing/p16/01..16/pos  punto de la señal (entero 0-10)
 // El orden de las fuentes es el mismo que el de /meters/1 (canales, aux, FX, buses, envíos FX, L/R) más los
@@ -33,7 +34,39 @@
   // (así el volumen general de cada músico también cuenta).
   const PREAJUSTE_INEARS = [26, 27, 28, 29, 30, 31, 36, 37].map((src, i) => ({ salida: i + 1, src, pos: POST }));
 
-  const U = { FUENTES, PUNTOS, POST, SALIDAS, dir, medidor, MEDIDOR_SALIDA, PREAJUSTE_INEARS };
+  // ---- Resto del ruteo (página «Ruteo», como la de In/Out de X AIR Edit). Las direcciones vienen de la
+  // documentación de la comunidad (no hay oficial); herramientas/probar-consola.js las comprueba con la consola.
+  // Entrada de cada canal (/ch/NN/config/insrc): las 16 entradas analógicas, las dos de línea y apagada.
+  // POR CONFIRMAR con la consola: que «Off» sea el 18 (la prueba lo comprueba en un canal en silencio y silenciado).
+  const ENTRADAS = [
+    ...Array.from({ length: 16 }, (_, i) => ({ v: i, grupo: 'Entradas analógicas', txt: 'Entrada ' + (i + 1) })),
+    { v: 16, grupo: 'Línea (Aux)', txt: 'Línea 17 (Aux L)' }, { v: 17, grupo: 'Línea (Aux)', txt: 'Línea 18 (Aux R)' },
+    { v: 18, grupo: 'Apagada', txt: 'Apagada (Off)' },
+  ];
+  // Envíos USB (/routing/usb/NN/src): las mismas fuentes que Ultranet sin los retornos USB (0-37).
+  const USB_FUENTES = FUENTES.slice(0, 38);
+  const PARES_USB = Array.from({ length: 9 }, (_, i) => `USB ${2 * i + 1}/${2 * i + 2}`);
+  // Main y auriculares (/routing/main/01|02/src): Main LR, el bus de monitor (solo) o un par de retornos USB.
+  const MAIN_FUENTES = ['Main LR', 'Monitor (solo)', ...PARES_USB];
+  const RUTEO = {
+    usb: { n: 18, dir: (k, p) => `/routing/usb/${pad2(k)}/${p}`, medidor: (k) => 24 + k - 1 }, // /meters/5: tras 6 aux, L/R y 16 Ultranet
+    aux: { n: 6, dir: (k, p) => `/routing/aux/${pad2(k)}/${p}`, medidor: (k) => k - 1 },
+    main: { dir: (k) => `/routing/main/${pad2(k)}/src`, medidor: [[6, 7], [42, 43]] }, // 1: Main L/R · 2: auriculares
+    canal: { insrc: (c) => `/ch/${pad2(c)}/config/insrc`, rtnsrc: (c) => `/ch/${pad2(c)}/config/rtnsrc`, rtnsw: (c) => `/ch/${pad2(c)}/preamp/rtnsw` },
+    aux_rtn: { rtnsrc: '/rtn/aux/config/rtnsrc', rtnsw: '/rtn/aux/preamp/rtnsw' },
+  };
+  // Todas las direcciones del ruteo salvo Ultranet (el servidor las lee y las guarda en las escenas).
+  const direcciones = () => {
+    const l = [];
+    for (let c = 1; c <= 16; c++) l.push(RUTEO.canal.insrc(c), RUTEO.canal.rtnsrc(c), RUTEO.canal.rtnsw(c));
+    l.push(RUTEO.aux_rtn.rtnsrc, RUTEO.aux_rtn.rtnsw);
+    for (let k = 1; k <= RUTEO.usb.n; k++) l.push(RUTEO.usb.dir(k, 'src'), RUTEO.usb.dir(k, 'pos'));
+    for (let k = 1; k <= RUTEO.aux.n; k++) l.push(RUTEO.aux.dir(k, 'src'), RUTEO.aux.dir(k, 'pos'));
+    l.push(RUTEO.main.dir(1), RUTEO.main.dir(2));
+    return l;
+  };
+
+  const U = { FUENTES, PUNTOS, POST, SALIDAS, dir, medidor, MEDIDOR_SALIDA, PREAJUSTE_INEARS, ENTRADAS, USB_FUENTES, PARES_USB, MAIN_FUENTES, RUTEO, direcciones };
   if (typeof module === 'object' && module.exports) module.exports = U;
   else raiz.XRUltranet = U;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -162,6 +162,11 @@ const TECNICO = [
   /^\/dca\/[1-4]\/(on|fader|config\/(name|color))$/,
   /^\/config\/mute\/[1-4]$/,
   /^\/routing\/p16\/(0[1-9]|1[0-6])\/(src|pos)$/,     // ruteo Ultranet (salidas de la DN4816-O)
+  // Resto del ruteo: entrada y retorno USB de cada canal, envíos USB, salidas Aux, Main y auriculares.
+  /^\/ch\/(0[1-9]|1[0-6])\/(config\/(insrc|rtnsrc)|preamp\/rtnsw)$/,
+  /^\/rtn\/aux\/(config\/rtnsrc|preamp\/rtnsw)$/,
+  /^\/routing\/(usb\/(0[1-9]|1[0-8])|aux\/0[1-6])\/(src|pos)$/,
+  /^\/routing\/main\/0[12]\/src$/,
   // Procesado de las salidas (Main LR y buses): modo de EQ, GEQ de 31 bandas, compresor completo e inserción.
   /^\/(lr|bus\/[1-6])\/(eq\/mode|geq\/[0-9k.]+|dyn\/filter\/(on|type|f)|insert\/(on|sel))$/,
   /^\/ch\/(0[1-9]|1[0-6])\/(dyn\/filter\/(on|type|f)|insert\/(on|sel))$/, // canales: filtro lateral e inserción
@@ -171,7 +176,7 @@ const techCanWrite = (addr) => TECNICO.some((re) => re.test(addr));
 
 // Tipo OSC de cada dirección: el que nos dio la consola o, si no, por patrón.
 const types = {};
-const INT_RE = /\/(on|color|mode|type|ratio|phantom|invert|hpon|lr|auto|src|pos|det|env|keysrc|sel|\d\d)$|^\/config\/buslink\/|\/grp\/(dca|mute)$|^\/config\/mute\/\d$/;
+const INT_RE = /\/(on|color|mode|type|ratio|phantom|invert|hpon|lr|auto|src|pos|det|env|keysrc|sel|insrc|rtnsrc|rtnsw|\d\d)$|^\/config\/buslink\/|\/grp\/(dca|mute)$|^\/config\/mute\/\d$/;
 const FX_PAR = /^\/fx\/([1-4])\/par\/(\d\d)$/;
 const fxTipo = {}; // efecto -> tipo cargado (lo actualiza setState)
 function typeOf(addr) {
@@ -212,7 +217,9 @@ function allQueryAddresses() {
   }
   for (const b of ['/lr', ...BUSES.map((n) => '/bus/' + n)]) {
     list.push(b + '/eq/on', ...[1, 2, 3, 4, 5, 6].flatMap((n) => ['type', 'f', 'g', 'q'].map((k) => `${b}/eq/${n}/${k}`)));
-    list.push(b + '/eq/mode', ...FX.GEQ_BANDAS.map((f) => `${b}/geq/${f}`), ...DYN_SALIDA.map((k) => `${b}/dyn/${k}`), b + '/insert/on', b + '/insert/sel');
+    // El compresor del Main LR no tiene fuente de control externa: la XR18 1.16 no responde a /lr/dyn/keysrc.
+    const dyn = DYN_SALIDA.filter((k) => !(b === '/lr' && k === 'keysrc'));
+    list.push(b + '/eq/mode', ...FX.GEQ_BANDAS.map((f) => `${b}/geq/${f}`), ...dyn.map((k) => `${b}/dyn/${k}`), b + '/insert/on', b + '/insert/sel');
   }
   for (let c = 1; c <= 16; c++) {
     const b = '/ch/' + pad2(c);
@@ -226,6 +233,8 @@ function allQueryAddresses() {
   for (let i = 1; i <= 36; i++) list.push('/-stat/solosw/' + pad2(i));
   // Ruteo Ultranet: fuente y punto de cada una de las 16 salidas
   for (let o = 1; o <= UN.SALIDAS; o++) list.push(UN.dir(o, 'src'), UN.dir(o, 'pos'));
+  // Resto del ruteo (entradas, USB, salidas Aux, Main y auriculares)
+  list.push(...UN.direcciones());
   return list;
 }
 
@@ -243,9 +252,18 @@ const udp = dgram.createSocket('udp4');
 let lastSeen = 0;
 let connected = false;
 
+// Diagnóstico de la conexión: qué se manda, qué llega y de dónde (sale en /api/servidor y en el registro).
+const udpDiag = { enviados: 0, recibidos: 0, deOtros: {}, errores: {} };
+function udpEnviado(e) {
+  if (!e) { udpDiag.enviados++; return; }
+  const k = e.code || e.message;
+  if (!udpDiag.errores[k]) console.error(`UDP: no se pudo enviar a la consola (${k})${k === 'EHOSTUNREACH' || k === 'EPERM' ? ': la red no la encuentra ahora (WiFi de la consola, router) o macOS no da permiso de Red local. Se sigue intentando.' : ''}`);
+  udpDiag.ultimoError = Date.now();
+  udpDiag.errores[k] = (udpDiag.errores[k] || 0) + 1;
+}
 function sendNow(address, args) {
   if (!mixerIp) return;
-  udp.send(oscMessage(address, args), MIXER_PORT, mixerIp);
+  udp.send(oscMessage(address, args), MIXER_PORT, mixerIp, udpEnviado);
 }
 
 // ---- Control de flujo. Con la XR18 real por WiFi, a ~650 mensajes/s se perdían 2 de cada 3 respuestas
@@ -339,6 +357,11 @@ function subscribeMeters() {
 udp.on('message', (buf, rinfo) => {
   const msg = parseOsc(buf);
   if (!msg) return;
+  if (mixerIp && rinfo.address !== mixerIp) {
+    // Respuestas de otra dirección: con la IP equivocada la app no conectaría nunca. Se avisa una vez.
+    if (!udpDiag.deOtros[rinfo.address]) console.error(`UDP: llegan mensajes de ${rinfo.address} (${msg.address}), pero la consola está configurada en ${mixerIp}: se ignoran.`);
+    udpDiag.deOtros[rinfo.address] = (udpDiag.deOtros[rinfo.address] || 0) + 1;
+  } else udpDiag.recibidos++;
   if (msg.address === '/xinfo') {
     if (!mixerIp) {
       mixerIp = rinfo.address;
@@ -352,7 +375,8 @@ udp.on('message', (buf, rinfo) => {
   lastSeen = Date.now();
   if (!connected) {
     connected = true;
-    console.log(`Conectado a ${mixerName || mixerIp} · IP ${mixerIp}`);
+    const fallos = Object.values(udpDiag.errores).reduce((a, n) => a + n, 0);
+    console.log(`Conectado a ${mixerName || mixerIp} · IP ${mixerIp}${fallos ? ` (antes hubo ${fallos} envíos fallidos)` : ''}`);
     sendNow('/xremote');
     subscribeMeters();
     queryAll();
@@ -363,7 +387,7 @@ udp.on('message', (buf, rinfo) => {
   if (msg.address === '/meters/1' && msg.args[0]?.type === 'b') { meters = parseMeterBlob(msg.args[0].value); meterDirty = true; return; }
   if (msg.address === '/meters/5' && msg.args[0]?.type === 'b') {
     const v = parseMeterBlob(msg.args[0].value);
-    ultranet = Array.from({ length: UN.SALIDAS }, (_, i) => v[UN.MEDIDOR_SALIDA(i + 1)] ?? -128);
+    ultranet = Array.from(v); // todas las salidas: 6 aux, L/R, 16 Ultranet, 18 USB y auriculares (la página de ruteo)
     ultranetDirty = true;
     return;
   }
@@ -407,11 +431,14 @@ function broadcastAddresses() {
 let tickCount = 0;
 function tick() {
   tickCount++;
-  if (!mixerIp) {
+  // Sin conexión, se busca también por broadcast aunque la IP esté configurada: en alguna red la consola no
+  // respondía a las consultas directas hasta haberla buscado así (las respuestas de otras IP se ignoran).
+  if (!mixerIp || !connected) {
     const m = oscMessage('/xinfo');
-    for (const addr of broadcastAddresses()) udp.send(m, MIXER_PORT, addr);
-    return;
+    // Los errores del broadcast no cuentan: alguna interfaz puede no tener red (no dicen nada de la consola).
+    for (const addr of broadcastAddresses()) udp.send(m, MIXER_PORT, addr, () => {});
   }
+  if (!mixerIp) return;
   sendNow('/xinfo');
   // /xremote y /meters caducan a los 10 s; se renuevan cada ~6 s.
   if (tickCount % 2 === 0) { sendNow('/xremote'); subscribeMeters(); }
@@ -572,7 +599,7 @@ function estadoServidor() {
     inicio: INICIO, ahora: Date.now(), puerto: puertoReal, puertoPedido: WEB_PORT, supervisado: SUPERVISADO, datos: DIR_DATOS,
     mdns: mdns ? mdns.estado() : { activo: false, nombre: NOMBRE_RED ? NOMBRE_RED + '.local' : '', error: NOMBRE_RED ? 'arrancando' : 'desactivado' },
     direcciones: direcciones(), pinPorDefecto: PIN === '1234', tecnico: !!PIN,
-    consola: { conectada: connected, nombre: mixerName, ip: mixerIp || '', firmware: mixerFw, vista: lastSeen },
+    consola: { conectada: connected, nombre: mixerName, ip: mixerIp || '', firmware: mixerFw, vista: lastSeen, udp: udpDiag },
     dispositivos: listaDispositivos(), actualizacion: estadoActualizacion(), registro: REGISTRO.slice(-150),
   };
 }
@@ -1043,13 +1070,13 @@ const PARTES = {
   salidas: 'Procesado de las salidas (Main y buses: EQ, GEQ, compresor e inserción; incluye muescas)',
   efectos: 'Efectos (tipo y ajustes de FX 1-4)',
   entrada: 'Ganancia y 48V',
-  ruteo: 'Ruteo Ultranet (salidas P16 / DN4816-O)',
+  ruteo: 'Ruteo (entradas, USB, Ultranet, salidas Aux, Main y auriculares)',
   app: 'Grupos, EQ 1 / EQ 2 y qué ve cada músico (de la app)',
 };
 function parteDe(a) {
   if (/\/config\/(name|color)$/.test(a)) return 'nombres';
   if (a.startsWith('/headamp/')) return 'entrada';
-  if (a.startsWith('/routing/')) return 'ruteo';
+  if (a.startsWith('/routing/') || /\/(config\/(insrc|rtnsrc)|preamp\/rtnsw)$/.test(a)) return 'ruteo';
   if (/^\/ch\/\d\d\/(preamp|gate|dyn|eq|insert)\//.test(a)) return 'procesado';
   if (/^\/(lr|bus\/\d)\/(eq|geq|dyn|insert)\//.test(a)) return 'salidas';
   if (a.startsWith('/fx/')) return 'efectos';
@@ -1269,7 +1296,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // Página de ruteo Ultranet abierta: pide los niveles de las salidas unos segundos (la página lo renueva).
+  // Página de ruteo abierta: pide los niveles de las salidas unos segundos (la página lo renueva).
   if (url.pathname === '/api/ultranet' && req.method === 'POST') {
     if (!pinOk(req)) { res.writeHead(403).end(); return; }
     const apagado = Date.now() >= ultranetUntil;

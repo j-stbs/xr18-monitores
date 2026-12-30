@@ -308,7 +308,10 @@ async function restaurarTodo({ comprobar = true } = {}) {
   }
   return { total: lista.length, mal };
 }
-const iguales = (a, b, tol = 0.002) => (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) <= tol : a === b);
+// NaN = NaN: la XR18 responde NaN en los parámetros que el efecto elegido no usa (p. ej. /fx/1/par/07 con 6 ajustes).
+// En la app (JSON) ese NaN llega como null: también cuenta como igual.
+const sinValor = (x) => x === null || (typeof x === 'number' && Number.isNaN(x));
+const iguales = (a, b, tol = 0.002) => (sinValor(a) && sinValor(b)) || (typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) <= tol : a === b);
 const fmt = (v) => (v === undefined ? 'sin respuesta' : typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(4)) : JSON.stringify(v));
 
 let cortando = false;
@@ -569,37 +572,63 @@ async function arrancarServidor() {
   const tmp = TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'xr18-prueba-'));
   let cfg = {};
   for (const f of ['config.json', 'config.ejemplo.json']) { try { cfg = JSON.parse(fs.readFileSync(path.join(RAIZ, f), 'utf8').replace(/^﻿/, '')); break; } catch { /* siguiente */ } }
-  cfg = { ...cfg, pinTecnico: PIN, nombreRed: NOMBRE_RED, ipMezcladora: IP };
+  cfg = { ...cfg, pinTecnico: PIN, nombreRed: NOMBRE_RED };
   delete cfg.audioUSB;
-  fs.writeFileSync(path.join(tmp, 'config.json'), JSON.stringify(cfg, null, 2));
-  crudo.configPrueba = { ...cfg, pinTecnico: '(aleatorio)' };
   const log = fs.createWriteStream(path.join(DIR, 'servidor.log'));
-  const t0 = Date.now();
-  servidor = spawn(process.execPath, [path.join(RAIZ, 'server.js')], {
-    cwd: RAIZ, env: { ...process.env, XR_CONFIG: path.join(tmp, 'config.json'), XR_DATOS: path.join(tmp, 'datos.json'), XR_ESCENAS: path.join(tmp, 'escenas'), PORT: '80', XR_IP: IP },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  const puerto = new Promise((ok) => {
-    const ver = (d) => {
-      log.write(d);
-      const m = String(d).match(/Servidor: http:\/\/localhost(?::(\d+))?\/servidor/);
-      if (m) ok(m[1] ? Number(m[1]) : 80);
-    };
-    servidor.stdout.on('data', ver);
-    servidor.stderr.on('data', ver);
-    servidor.on('exit', (c) => { log.write(`\n[salió con código ${c}]\n`); ok(0); });
-  });
-  PUERTO_WEB = await Promise.race([puerto, esperar(15000).then(() => 0)]);
-  if (!PUERTO_WEB) { res('fallo', 'El servidor de la app no arrancó (mira servidor.log).'); return false; }
-  info(`Servidor de prueba en el puerto ${PUERTO_WEB}${PUERTO_WEB === 80 ? '' : ' (el 80 no estaba disponible)'}, nombre ${NOMBRE_RED}.local.`);
-
-  let st = null;
-  for (let i = 0; i < 40; i++) {
-    st = (await api('GET', '/api/servidor')).json;
-    if (st?.consola?.conectada) break;
-    await esperar(500);
+  // Arranca el servidor de prueba: con la IP que encontró esta prueba o, si ipFija es '', buscando la consola
+  // solo (autodescubrimiento, como un config.json con "ipMezcladora" vacío). Espera hasta 20 s a que conecte.
+  async function lanzar(ipFija) {
+    const c = { ...cfg, ipMezcladora: ipFija };
+    fs.writeFileSync(path.join(tmp, 'config.json'), JSON.stringify(c, null, 2));
+    crudo.configPrueba = { ...c, pinTecnico: '(aleatorio)' };
+    const env = { ...process.env, XR_CONFIG: path.join(tmp, 'config.json'), XR_DATOS: path.join(tmp, 'datos.json'), XR_ESCENAS: path.join(tmp, 'escenas'), PORT: '80' };
+    delete env.XR_IP;
+    if (ipFija) env.XR_IP = ipFija;
+    log.write(`\n[arranque con ${ipFija ? 'IP fija ' + ipFija : 'autodescubrimiento'}]\n`);
+    servidor = spawn(process.execPath, [path.join(RAIZ, 'server.js')], { cwd: RAIZ, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const puerto = new Promise((ok) => {
+      const ver = (d) => {
+        log.write(d);
+        const m = String(d).match(/Servidor: http:\/\/localhost(?::(\d+))?\/servidor/);
+        if (m) ok(m[1] ? Number(m[1]) : 80);
+      };
+      servidor.stdout.on('data', ver);
+      servidor.stderr.on('data', ver);
+      servidor.on('exit', (code) => { log.write(`\n[salió con código ${code}]\n`); ok(0); });
+    });
+    PUERTO_WEB = await Promise.race([puerto, esperar(15000).then(() => 0)]);
+    if (!PUERTO_WEB) return { arranco: false };
+    let st = null;
+    for (let i = 0; i < 40; i++) {
+      st = (await api('GET', '/api/servidor')).json;
+      if (st?.consola?.conectada) break;
+      await esperar(500);
+    }
+    return { arranco: true, st, conecto: !!st?.consola?.conectada };
   }
-  if (!st?.consola?.conectada) { res('fallo', 'El servidor no llegó a conectar con la consola en 20 s.'); return false; }
+  async function pararServidor() {
+    if (!servidor || servidor.exitCode !== null) return;
+    const fin = new Promise((ok) => servidor.once('exit', ok));
+    servidor.kill();
+    await Promise.race([fin, esperar(3000)]);
+  }
+  const t0 = Date.now();
+  // Primero con la IP fija (lo más directo); si no conecta, como tu servidor normal sin IP configurada.
+  const ipFija = ARGS.ip || IP;
+  let r = await lanzar(ipFija);
+  if (!r.arranco) { res('fallo', 'El servidor de la app no arrancó (mira servidor.log).'); return false; }
+  info(`Servidor de prueba en el puerto ${PUERTO_WEB}${PUERTO_WEB === 80 ? '' : ' (el 80 no estaba disponible)'}, nombre ${NOMBRE_RED}.local.`);
+  if (!r.conecto) {
+    await diagnosticoServidor(r.st);
+    if (encontradas.size === 1) {
+      info('Se prueba otra vez buscando la consola sola (autodescubrimiento, como un config.json sin IP)…');
+      await pararServidor();
+      r = await lanzar('');
+      if (r.conecto) res('aviso', `Al segundo intento (buscándola sola, ${Math.round((Date.now() - t0) / 1000)} s después de empezar) el servidor conectó con ${r.st.consola.ip}. Si el primero falló con EHOSTUNREACH, lo más probable es que la red tardara en encontrar la consola, no la IP fija.`);
+    }
+  }
+  const st = r.st;
+  if (!r.conecto) { res('fallo', 'El servidor no llegó a conectar con la consola en 20 s.'); return false; }
   res('ok', `El servidor conectó con la consola en ${((Date.now() - t0) / 1000).toFixed(1)} s (firmware que lee: ${st.consola.firmware || '?'}).`);
 
   // Estado completo: el que llega al abrir la vista del técnico.
@@ -653,6 +682,55 @@ async function arrancarServidor() {
   const ok = sinPin.status === 403 && malPin.status === 403 && conPin.status === 204;
   res(ok ? 'ok' : 'fallo', `Permisos: músico sin PIN no puede tocar ganancias (${sinPin.status}), login sin PIN ${malPin.status}, con PIN ${conPin.status}.`);
   return true;
+}
+
+// El servidor no conecta pero esta prueba sí habla con la consola: ¿por qué? Se compara con una consulta desde
+// un socket nuevo de este mismo proceso y desde un proceso aparte (como el servidor), y con lo que cuenta el servidor.
+function sondaHija() {
+  const codigo = `const d=require('dgram'),{oscMessage:o,parseOsc:p}=require(${JSON.stringify(path.join(RAIZ, 'osc'))});`
+    + `const s=d.createSocket('udp4');s.on('message',(b,r)=>{console.log('ok '+r.address+' '+(p(b)||{}).address);process.exit(0)});`
+    + `s.on('error',e=>{console.log('error '+(e.code||e.message));process.exit(1)});`
+    + `s.bind(0,()=>{for(let i=0;i<3;i++)setTimeout(()=>s.send(o('/xinfo'),${PUERTO_XR},${JSON.stringify(IP)},e=>e&&console.log('error '+(e.code||e.message))),i*400)});`
+    + `setTimeout(()=>{console.log('sin respuesta');process.exit(2)},2500);`;
+  return new Promise((ok) => {
+    let salida = '';
+    const h = spawn(process.execPath, ['-e', codigo], { stdio: ['ignore', 'pipe', 'pipe'] });
+    h.stdout.on('data', (d) => (salida += d));
+    h.stderr.on('data', (d) => (salida += d));
+    h.on('exit', () => ok(salida.trim().split('\n')[0] || 'sin salida'));
+  });
+}
+function sondaPropia() {
+  return new Promise((ok) => {
+    const s2 = dgram.createSocket('udp4');
+    let cerrado = false;
+    const fin = (r) => { if (cerrado) return; cerrado = true; clearTimeout(t); try { s2.close(); } catch { /* ya cerrado */ } ok(r); };
+    s2.on('message', (b, r) => fin(`ok ${r.address}`));
+    s2.on('error', (e) => fin('error ' + (e.code || e.message)));
+    s2.bind(0, () => { for (let i = 0; i < 3; i++) setTimeout(() => { if (!cerrado) s2.send(oscMessage('/xinfo'), PUERTO_XR, IP, () => {}); }, i * 400); });
+    const t = setTimeout(() => fin('sin respuesta'), 2500);
+  });
+}
+async function diagnosticoServidor(st) {
+  const u = st?.consola?.udp;
+  const propia = await sondaPropia();
+  const hija = await sondaHija();
+  const log = (() => { try { return fs.readFileSync(path.join(DIR, 'servidor.log'), 'utf8').split('\n').filter((l) => /UDP|Conectado|Buscando|rror/.test(l)).slice(-6); } catch { return []; } })();
+  crudo.servidorSinConexion = { ipServidor: st?.consola?.ip, ipPrueba: IP, udp: u, sondaPropia: propia, sondaHija: hija, log };
+  const d = [
+    `IP que usa el servidor: ${st?.consola?.ip || '—'} · la de la prueba: ${IP}.`,
+    u ? `El servidor mandó ${u.enviados} mensajes y recibió ${u.recibidos} de la consola${Object.keys(u.deOtros).length ? `; ignoró los de ${Object.entries(u.deOtros).map(([ip, n]) => `${ip} (${n})`).join(', ')}` : ''}${Object.keys(u.errores).length ? `; errores al enviar: ${Object.entries(u.errores).map(([k, n]) => `${k} ×${n}`).join(', ')}` : ''}.` : 'El servidor no informa de sus envíos (versión antigua).',
+    `Consulta desde un socket nuevo de esta prueba: ${propia}. Desde un proceso aparte, como el servidor: ${hija}.`,
+    ...log.map((l) => 'servidor.log: ' + l.trim()),
+  ];
+  let causa;
+  if (u && Object.keys(u.deOtros).length) causa = 'La consola responde desde otra IP que la configurada en el servidor.';
+  else if (u && Object.keys(u.errores).length && !propia.startsWith('ok')) causa = 'El Mac no encontraba la consola en la red en ese momento: falla también desde una conexión nueva de esta prueba (que sí tiene permiso). Suele ser la WiFi de la consola en ahorro de energía o el router; tras no encontrarla, macOS bloquea los envíos unos 20 s (EHOSTUNREACH).';
+  else if (u && Object.keys(u.errores).length) causa = 'macOS no deja al servidor usar la red local: en Ajustes del sistema → Privacidad y seguridad → Red local, da permiso a la Terminal (o al editor) y vuelve a lanzar la prueba.';
+  else if (propia.startsWith('ok') && !hija.startsWith('ok')) causa = 'Un proceso aparte no recibe respuesta y este sí: revisa en Ajustes del sistema → Privacidad y seguridad → Red local que la Terminal (o el editor) tenga permiso, y vuelve a lanzar la prueba.';
+  else if (!propia.startsWith('ok')) causa = 'La consola no responde a conexiones nuevas aunque sí a la de esta prueba: puede que tenga demasiados clientes (cierra X AIR Edit y la MIX-APP en tabletas y móviles) o que la red las filtre.';
+  else causa = 'Las consultas sueltas sí llegan: el problema está en el servidor. Pega también servidor.log de la carpeta del informe.';
+  res('aviso', 'Por qué el servidor no conecta: ' + causa, d);
 }
 
 function resolverMdns(nombre) {
@@ -713,7 +791,8 @@ function casosEscritura() {
   for (const base of ['/lr', '/bus/1']) {
     if (V0[`${base}/eq/mode`] === 0) paso(`${base}/geq/1k`, 0.05);
     if (V0[`${base}/dyn/on`] === 0) {
-      for (const k of ['thr', 'hold', 'release', 'knee', 'filter/f']) paso(`${base}/dyn/${k}`, 0.05);
+      for (const k of ['thr', 'hold', 'release', 'filter/f']) paso(`${base}/dyn/${k}`, 0.05);
+      paso(`${base}/dyn/knee`, 0.2); // el knee va de 0 a 5 en pasos enteros: 0.05 se redondea al mismo valor
       sig(`${base}/dyn/det`, 2); sig(`${base}/dyn/env`, 2); sig(`${base}/dyn/mode`, 2); sig(`${base}/dyn/keysrc`, 23); sig(`${base}/dyn/filter/type`, 9);
     }
     if (V0[`${base}/insert/on`] === 0) sig(`${base}/insert/sel`, 5);
@@ -906,7 +985,8 @@ async function escenas() {
   const g = await api('POST', '/api/escenas', { accion: 'guardar', nombre: 'Prueba automática' }, { pin: true });
   if (g.status !== 200) { res('fallo', `No se pudo guardar la escena (${g.status} ${g.json?.error || ''}).`); return; }
   const e = (await api('GET', '/api/escenas/' + g.json.id, undefined, { pin: true })).json;
-  const esperadas = Object.keys(V0).filter((a) => !a.startsWith('/-') && TIPOS_APP[a]);
+  // Los ajustes que el efecto elegido no usa valen NaN: no son valores y la escena no los guarda.
+  const esperadas = Object.keys(V0).filter((a) => !a.startsWith('/-') && TIPOS_APP[a] && !sinValor(V0[a]));
   const n = Object.keys(e?.valores || {}).length;
   info('Se carga todo menos ganancias y 48V (por seguridad).');
   res(n >= esperadas.length ? 'ok' : 'aviso', `La escena guarda ${n} de ${esperadas.length} parámetros.`);
@@ -982,9 +1062,12 @@ async function analizador() {
   await api('POST', '/api/acoples', { accion: 'config', modo: 'manual' }, { pin: true });
   const ini = await api('POST', '/api/acoples', { accion: 'iniciar' }, { pin: true });
   if (ini.status !== 204) { res('fallo', `No arrancó el detector de acoples (${ini.status}).`); return; }
+  const esperadas = [31];
+  for (const b of [1, 3, 5]) { esperadas.push(20 + b); if (!V0[`/config/buslink/${b}-${b + 1}`]) esperadas.push(21 + b); }
+  // Con un posible acople, el detector se queda más en esa salida: se espera a que pase por todas (máx. 35 s).
   const vistas = [];
   const t0 = Date.now();
-  while (Date.now() - t0 < 15000) {
+  while (Date.now() - t0 < 35000 && !(Date.now() - t0 > 15000 && esperadas.every((x) => vistas.includes(x)))) {
     const a = await leer('/-stat/rta/source', 300);
     if (a && vistas.at(-1) !== a.value) vistas.push(a.value);
     await esperar(150);
@@ -992,13 +1075,11 @@ async function analizador() {
   await api('POST', '/api/acoples', { accion: 'parar' }, { pin: true });
   apuntar('/-stat/rta/source');
   const ultimo = eventos.acoples.at(-1);
-  const esperadas = [31];
-  for (const b of [1, 3, 5]) { esperadas.push(20 + b); if (!V0[`/config/buslink/${b}-${b + 1}`]) esperadas.push(21 + b); }
   const faltan = esperadas.filter((x) => !vistas.includes(x));
   crudo.acoples = { fuentes: vistas, esperadas, lista: ultimo?.lista || [] };
   res(faltan.length ? 'fallo' : 'ok', `Detector de acoples: el RTA pasó por ${[...new Set(vistas)].join(', ')}${faltan.length ? ` · faltan ${faltan.join(', ')}` : ' (todas las salidas)'}.`);
   const det = (ultimo?.lista || []).length;
-  res(det ? 'aviso' : 'ok', det ? `Detectó ${det} posibles acoples en 15 s sin haberlos (con música): ${ultimo.lista.slice(0, 5).map((x) => `${x.salida} ${Math.round(x.f)} Hz`).join(', ')}.` : 'Sin falsos avisos de acople durante 15 s.');
+  res(det ? 'aviso' : 'ok', det ? `Detectó ${det} posibles acoples en ${Math.round((Date.now() - t0) / 1000)} s sin haberlos (con música): ${ultimo.lista.slice(0, 5).map((x) => `${x.salida} ${Math.round(x.f)} Hz`).join(', ')}.` : `Sin falsos avisos de acople durante ${Math.round((Date.now() - t0) / 1000)} s.`);
 }
 
 // ---------------------------------------------------------------- 8. Pruebas con señal (medidores y RTA)
@@ -1171,7 +1252,8 @@ async function ultranet() {
   if (!m0.m5.length) { res('fallo', 'Ultranet: la consola no envía los niveles de las salidas (/meters/5).'); return; }
   let bien = 0, mal = 0;
   for (const c of casos) {
-    const r = await prueba(c.src, 8);
+    // Los medidores de canales van antes del fader; los de mezclas y Main, después: se usa el mismo punto.
+    const r = await prueba(c.src, c.src >= 26 ? UN.POST : 8);
     crudo.ultranet[c.src] = r;
     if (!r) continue;
     const coincide = c.suena ? r.salida > -60 && Math.abs(r.salida - r.fuente) < 6 : r.salida < -70 || r.salida < (r.fuente ?? -128) + 6;
@@ -1198,6 +1280,81 @@ async function ultranet() {
       res(ok ? 'ok' : 'aviso', `Ultranet punto: antes del fader ${r1(pre)} dB, después del fader ${r1(post)} dB (fader en ${r1(esperado)} dB) → ${ok ? 'los puntos 8 y 10 son los esperados' : 'sin confirmar'}.`);
     } else res('omitido', `Ultranet punto: el fader de ${S.nombre} está muy bajo para comprobarlo.`);
   }
+}
+
+// ---------------------------------------------------------------- 3b. Ruteo (solo lectura)
+// La página Ruteo usa direcciones de la documentación de la comunidad: aquí se ve qué responde la consola y con
+// qué valores, sin cambiar nada (las de lectura ya se comprobaron en el apartado 2).
+async function ruteoLectura() {
+  seccion('3b', 'Ruteo: entradas, USB, salidas Aux, Main y auriculares (solo lectura)');
+  const R = UN.RUTEO, dirs = UN.direcciones();
+  const responde = dirs.filter((a) => V0[a] !== undefined);
+  crudo.ruteo = Object.fromEntries(dirs.map((a) => [a, V0[a] ?? null]));
+  if (!responde.length) { res('fallo', 'La consola no responde a ninguna dirección del ruteo: la página Ruteo solo podrá usar la pestaña Ultranet.'); return; }
+  res(responde.length === dirs.length ? 'ok' : 'aviso', `Ruteo: responden ${responde.length} de ${dirs.length} direcciones.`);
+  const noInt = responde.filter((a) => T[a] && T[a] !== 'i');
+  if (noInt.length) res('aviso', `Tipos distintos de entero en el ruteo: ${noInt.slice(0, 6).map((a) => `${a} (${T[a]})`).join(', ')}.`);
+  // Entradas de los canales: de fábrica, el canal N toma la entrada N (valor N-1).
+  const ins = [];
+  for (let c = 1; c <= 16; c++) ins.push(V0[R.canal.insrc(c)]);
+  const otras = ins.map((v, i) => [i + 1, v]).filter(([c, v]) => v !== undefined && v !== c - 1);
+  if (ins.every((v) => v !== undefined)) {
+    res('ok', otras.length ? `Entradas: ${16 - otras.length} canales toman su entrada; distintos: ${otras.map(([c, v]) => `canal ${c} ← ${UN.ENTRADAS[v]?.txt ?? 'valor ' + v}`).join(', ')}.`
+      : 'Entradas: cada canal toma su entrada (canal N ← valor N-1, como en la tabla de la app).');
+  }
+  const usb = [];
+  for (let c = 1; c <= 16; c++) if (V0[R.canal.rtnsw(c)] === 1) usb.push(`${c} (USB ${(V0[R.canal.rtnsrc(c)] ?? -1) + 1})`);
+  info(`Canales con el retorno USB puesto: ${usb.length ? usb.join(', ') : 'ninguno'}. Canal Aux: ${V0[R.aux_rtn.rtnsw] === 1 ? 'retorno ' + (UN.PARES_USB[V0[R.aux_rtn.rtnsrc]] ?? V0[R.aux_rtn.rtnsrc]) : 'entrada Aux'}.`);
+  const salidas = (n, dir, que) => Array.from({ length: n }, (_, i) => `${i + 1}: ${UN.FUENTES[V0[dir(i + 1, 'src')]]?.txt ?? V0[dir(i + 1, 'src')] ?? '—'}/${V0[dir(i + 1, 'pos')] ?? '—'}`).join(' · ') + ` (${que})`;
+  info('Salidas Aux (fuente/punto): ' + salidas(R.aux.n, R.aux.dir, 'de fábrica Mezcla N, punto 10'));
+  info('Envíos USB (fuente/punto): ' + salidas(R.usb.n, R.usb.dir, 'fuente/punto que manda cada canal USB'));
+  info(`Main: ${UN.MAIN_FUENTES[V0[R.main.dir(1)]] ?? V0[R.main.dir(1)] ?? '—'} · Auriculares: ${UN.MAIN_FUENTES[V0[R.main.dir(2)]] ?? V0[R.main.dir(2)] ?? '—'}.`);
+  // Salidas Aux de fábrica: Mezcla N. Si no, un músico puede no oír lo que ajusta en el móvil.
+  const auxOtras = Array.from({ length: R.aux.n }, (_, i) => i + 1).filter((k) => V0[R.aux.dir(k, 'src')] !== undefined && V0[R.aux.dir(k, 'src')] !== 25 + k);
+  if (auxOtras.length) res('aviso', `Salidas Aux que no sacan su mezcla: ${auxOtras.map((k) => `Aux ${k} ← ${UN.FUENTES[V0[R.aux.dir(k, 'src')]]?.txt}`).join(', ')}. Compruébalo si algún músico no se oye.`);
+  // /meters/5: 6 aux, L/R, 16 Ultranet, 18 USB y auriculares (44). La página Ruteo toma de aquí los niveles.
+  // La suscripción se puede perder (la consola pierde mensajes en ráfaga): se pide otra vez si no llega nada.
+  let m = await medir(1500);
+  for (let k = 0; k < 3 && !m.m5.length; k++) { enviar('/meters', [{ type: 's', value: '/meters/5' }]); m = await medir(1500); }
+  const largo = m.m5.length ? Math.max(...m.m5.map((f) => f.length)) : 0;
+  crudo.ruteoMedidores = { largo, muestra: m.m5.at(-1)?.map((v) => Math.round(v)) ?? null };
+  res(largo >= 44 ? 'ok' : 'aviso', `/meters/5 trae ${largo} valores (la app espera 44: 6 aux, L/R, 16 Ultranet, 18 USB y auriculares).`);
+  if (largo >= 44) {
+    const main = nivel(m.m1, 36), aux = [0, 1, 2, 3, 4, 5].map((i) => r1(nivel(m.m5, i))).join(' / ');
+    info(`Medidores: Aux 1-6 ${aux} dB · L ${r1(nivel(m.m5, 6))} (Main L en /meters/1: ${r1(main)}) · auriculares ${r1(nivel(m.m5, 42))} / ${r1(nivel(m.m5, 43))} dB.`);
+  }
+}
+
+// Escrituras del ruteo, solo donde no se oye: la entrada del canal en silencio y el envío USB 18 (solo afecta a lo
+// que se graba por USB). Se deja todo como estaba.
+async function ruteoEscritura() {
+  seccion('8a', 'Ruteo: escrituras donde no se oye');
+  const R = UN.RUTEO;
+  if (TC) {
+    const a = R.canal.insrc(TC), v0 = V0[a];
+    if (v0 !== undefined) {
+      const prueba = async (v) => { escribir(a, v, T[a] || 'i'); await esperar(300); return (await leer(a, 800))?.value; };
+      const off = await prueba(18), sobra = await prueba(19), otra = await prueba(v0 === 0 ? 1 : 0);
+      escribir(a, v0, T[a] || 'i');
+      const vuelta = (await leer(a, 800))?.value;
+      const v = (x) => (x == null ? 'sin respuesta' : String(x));
+      crudo.ruteoEntrada = { canal: TC, off, sobra, otra, vuelta };
+      res(off === 18 && vuelta === v0 ? 'ok' : 'aviso', `Entrada del canal ${TC} (en silencio): escribir 18 → lee ${v(off)}; 19 → ${v(sobra)}; ${v0 === 0 ? 1 : 0} → ${v(otra)}; restaurado ${v(vuelta)} (antes ${v0}).`);
+      info(sobra === 18 || sobra === off ? 'El 18 parece el último valor (Apagada), como en la app.' : sobra === 19 ? 'La consola acepta 19: hay más opciones de las que muestra la app (envía el informe).' : 'No se pudo saber cuál es el último valor (envía el informe).');
+    }
+  } else res('omitido', 'Entrada de un canal: no hay ningún canal en silencio para probarla.');
+  // Envío USB 18: con la fuente con señal tiene que seguir a su medidor (comprueba dónde están los USB en /meters/5).
+  const aS = R.usb.dir(18, 'src'), aP = R.usb.dir(18, 'pos'), im = R.usb.medidor(18);
+  if (!S?.canal || V0[aS] === undefined) { res('omitido', 'Envío USB: hace falta un canal con señal y que la consola responda al ruteo USB.'); return; }
+  escribir(aS, S.canal - 1, T[aS] || 'i'); escribir(aP, 8, T[aP] || 'i');
+  await esperar(700);
+  const m = await medir(1500);
+  const sal = nivel(m.m5, im), fu = nivel(m.m1, S.canal - 1);
+  let silencio = null;
+  if (TC) { escribir(aS, TC - 1, T[aS] || 'i'); await esperar(700); silencio = nivel((await medir(1200)).m5, im); }
+  crudo.ruteoUsb = { salida: sal, fuente: fu, silencio };
+  const ok = sal > -60 && Math.abs(sal - fu) < 6 && (silencio == null || silencio < sal - 20);
+  res(ok ? 'ok' : 'aviso', `Envío USB 18 con ${S.nombre}: ${r1(sal)} dB (medidor del canal ${r1(fu)} dB)${silencio == null ? '' : `; con el canal ${TC} en silencio ${r1(silencio)} dB`} → ${ok ? 'los medidores USB están donde espera la app' : 'sin confirmar (envía el informe)'}.`);
 }
 
 // ---------------------------------------------------------------- 8b. Voz real para medir la sala (opcional)
@@ -1356,6 +1513,7 @@ async function main() {
   if (!(await buscarConsola())) return terminar();
   await leerTodo();
   await medidores();
+  await ruteoLectura();
   const servidorOk = await arrancarServidor();
   if (completo && servidorOk) {
     await escriturasApp();
@@ -1366,6 +1524,7 @@ async function main() {
   }
   if (completo) {
     await conSenal();
+    await ruteoEscritura();
     if (servidorOk) await vozSala();
     await final();
   } else {
