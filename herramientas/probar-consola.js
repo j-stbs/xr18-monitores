@@ -86,6 +86,8 @@ const esperas = new Map();
 const oyentes = new Set();   // medidores
 const encontradas = new Map();
 const misEscrituras = [];    // { t, addr }
+const ajenos = [];           // { t, addr, antes, ahora }: cambios que no hizo ni la prueba ni la app (alguien movió algo)
+let vigilarAjenos = false;
 const originales = new Map(); // dirección -> { tipo, valor } antes de la primera escritura de la prueba
 
 sock.on('message', (buf, r) => {
@@ -103,6 +105,10 @@ sock.on('message', (buf, r) => {
   }
   const a = m.args[0];
   if (!a || a.type === 'b') return;
+  // Lo que la prueba y la app escriben queda apuntado en `originales`; lo demás que cambie lo ha movido otra persona.
+  if (vigilarAjenos && V[m.address] !== undefined && !m.address.startsWith('/-') && !originales.has(m.address) && !iguales(V[m.address], a.value)) {
+    ajenos.push({ t: Date.now(), hora: new Date().toLocaleTimeString('es'), addr: m.address, antes: V[m.address], ahora: a.value });
+  }
   if (m.address !== '/xinfo') { V[m.address] = a.value; T[m.address] = a.type; }
   respondida.set(m.address, Date.now());
   const w = esperas.get(m.address);
@@ -619,12 +625,21 @@ async function arrancarServidor() {
   if (!r.arranco) { res('fallo', 'El servidor de la app no arrancó (mira servidor.log).'); return false; }
   info(`Servidor de prueba en el puerto ${PUERTO_WEB}${PUERTO_WEB === 80 ? '' : ' (el 80 no estaba disponible)'}, nombre ${NOMBRE_RED}.local.`);
   if (!r.conecto) {
-    await diagnosticoServidor(r.st);
-    if (encontradas.size === 1) {
-      info('Se prueba otra vez buscando la consola sola (autodescubrimiento, como un config.json sin IP)…');
+    const seg = () => Math.round((Date.now() - t0) / 1000);
+    await diagnosticoServidor(r.st, seg());
+    // Segundo intento igual que el primero: así se sabe si es cuestión de tiempo o de tener la IP fija.
+    info('Se prueba otra vez igual (con la IP fija)…');
+    await pararServidor();
+    r = await lanzar(ipFija);
+    crudo.reintentos = { igual: { conecto: r.conecto, seg: seg() } };
+    if (r.conecto) res('aviso', `Con la misma IP fija conectó al segundo intento, a los ${seg()} s: es cuestión de tiempo, no de la configuración.`);
+    else if (encontradas.size === 1) {
+      await diagnosticoServidor(r.st, seg());
+      info('Se prueba buscando la consola sola (autodescubrimiento, como un config.json sin IP)…');
       await pararServidor();
       r = await lanzar('');
-      if (r.conecto) res('aviso', `Al segundo intento (buscándola sola, ${Math.round((Date.now() - t0) / 1000)} s después de empezar) el servidor conectó con ${r.st.consola.ip}. Si el primero falló con EHOSTUNREACH, lo más probable es que la red tardara en encontrar la consola, no la IP fija.`);
+      crudo.reintentos.sola = { conecto: r.conecto, seg: seg() };
+      if (r.conecto) res('aviso', `Con la IP fija falló dos veces y buscándola sola conectó (a los ${seg()} s): deja "ipMezcladora" vacío en config.json.`);
     }
   }
   const st = r.st;
@@ -703,34 +718,44 @@ function sondaHija() {
 function sondaPropia() {
   return new Promise((ok) => {
     const s2 = dgram.createSocket('udp4');
-    let cerrado = false;
+    let cerrado = false, err = '';
     const fin = (r) => { if (cerrado) return; cerrado = true; clearTimeout(t); try { s2.close(); } catch { /* ya cerrado */ } ok(r); };
     s2.on('message', (b, r) => fin(`ok ${r.address}`));
     s2.on('error', (e) => fin('error ' + (e.code || e.message)));
-    s2.bind(0, () => { for (let i = 0; i < 3; i++) setTimeout(() => { if (!cerrado) s2.send(oscMessage('/xinfo'), PUERTO_XR, IP, () => {}); }, i * 400); });
-    const t = setTimeout(() => fin('sin respuesta'), 2500);
+    s2.bind(0, () => { for (let i = 0; i < 3; i++) setTimeout(() => { if (!cerrado) s2.send(oscMessage('/xinfo'), PUERTO_XR, IP, (e) => { if (e) err = 'error ' + (e.code || e.message); }); }, i * 400); });
+    const t = setTimeout(() => fin(err || 'sin respuesta'), 2500);
   });
 }
-async function diagnosticoServidor(st) {
+async function diagnosticoServidor(st, seg) {
   const u = st?.consola?.udp;
+  // ¿La conexión de esta prueba sigue viva en este mismo momento? Distingue un fallo de la red de uno de los programas nuevos.
+  const antes = new Map(erroresEnvio);
+  const [viva, m] = await Promise.all([leer('/lr/mix/fader', 1000), medir(1000)]);
+  const errPropios = [...erroresEnvio].filter(([k, n]) => n > (antes.get(k) || 0)).map(([k]) => k);
   const propia = await sondaPropia();
   const hija = await sondaHija();
+  const orden = (c, a) => { try { return execFileSync(c, a, { timeout: 3000, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim(); } catch (e) { return String(e.stderr || e.message).trim(); } };
+  const mac = process.platform === 'darwin';
+  const arp = mac ? orden('/usr/sbin/arp', ['-n', IP]) : '', ruta = mac ? orden('/sbin/route', ['-n', 'get', IP]).replace(/\s+/g, ' ') : '';
   const log = (() => { try { return fs.readFileSync(path.join(DIR, 'servidor.log'), 'utf8').split('\n').filter((l) => /UDP|Conectado|Buscando|rror/.test(l)).slice(-6); } catch { return []; } })();
-  crudo.servidorSinConexion = { ipServidor: st?.consola?.ip, ipPrueba: IP, udp: u, sondaPropia: propia, sondaHija: hija, log };
+  const sigue = !!viva || m.m1.length > 0;
+  (crudo.servidorSinConexion ||= []).push({ seg, ipServidor: st?.consola?.ip, ipPrueba: IP, udp: u, conexionPrueba: { responde: !!viva, medidores: m.m1.length, errores: errPropios }, sondaPropia: propia, sondaHija: hija, arp, ruta, log });
+  const lista = (o) => Object.entries(o || {}).map(([k, n]) => `${k} ×${n}`).join(', ');
   const d = [
-    `IP que usa el servidor: ${st?.consola?.ip || '—'} · la de la prueba: ${IP}.`,
-    u ? `El servidor mandó ${u.enviados} mensajes y recibió ${u.recibidos} de la consola${Object.keys(u.deOtros).length ? `; ignoró los de ${Object.entries(u.deOtros).map(([ip, n]) => `${ip} (${n})`).join(', ')}` : ''}${Object.keys(u.errores).length ? `; errores al enviar: ${Object.entries(u.errores).map(([k, n]) => `${k} ×${n}`).join(', ')}` : ''}.` : 'El servidor no informa de sus envíos (versión antigua).',
-    `Consulta desde un socket nuevo de esta prueba: ${propia}. Desde un proceso aparte, como el servidor: ${hija}.`,
+    `IP que usa el servidor: ${st?.consola?.ip || '—'} · la de la prueba: ${IP} · ${seg} s después de empezar.`,
+    u ? `El servidor mandó ${u.enviados} mensajes y recibió ${u.recibidos} de la consola${Object.keys(u.deOtros).length ? `; ignoró los de ${Object.keys(u.deOtros).join(', ')}` : ''}${lista(u.errores) ? `; errores al enviar: ${lista(u.errores)}` : ''}. Broadcast: ${u.broadcast?.enviados ?? '—'} enviados${lista(u.broadcast?.errores) ? `, errores: ${lista(u.broadcast.errores)}` : ''}.` : 'El servidor no informa de sus envíos (versión antigua).',
+    `Conexión que ya tenía abierta esta prueba: ${viva ? 'responde' : 'no responde'}, ${m.m1.length} medidores en 1 s${errPropios.length ? `, errores: ${errPropios.join(', ')}` : ''}.`,
+    `Conexión nueva en esta prueba: ${propia}. En un programa aparte, como el servidor: ${hija}.`,
+    ...(mac ? [`arp: ${arp}`, `ruta: ${ruta}`] : []),
     ...log.map((l) => 'servidor.log: ' + l.trim()),
   ];
   let causa;
-  if (u && Object.keys(u.deOtros).length) causa = 'La consola responde desde otra IP que la configurada en el servidor.';
-  else if (u && Object.keys(u.errores).length && !propia.startsWith('ok')) causa = 'El Mac no encontraba la consola en la red en ese momento: falla también desde una conexión nueva de esta prueba (que sí tiene permiso). Suele ser la WiFi de la consola en ahorro de energía o el router; tras no encontrarla, macOS bloquea los envíos unos 20 s (EHOSTUNREACH).';
-  else if (u && Object.keys(u.errores).length) causa = 'macOS no deja al servidor usar la red local: en Ajustes del sistema → Privacidad y seguridad → Red local, da permiso a la Terminal (o al editor) y vuelve a lanzar la prueba.';
-  else if (propia.startsWith('ok') && !hija.startsWith('ok')) causa = 'Un proceso aparte no recibe respuesta y este sí: revisa en Ajustes del sistema → Privacidad y seguridad → Red local que la Terminal (o el editor) tenga permiso, y vuelve a lanzar la prueba.';
-  else if (!propia.startsWith('ok')) causa = 'La consola no responde a conexiones nuevas aunque sí a la de esta prueba: puede que tenga demasiados clientes (cierra X AIR Edit y la MIX-APP en tabletas y móviles) o que la red las filtre.';
-  else causa = 'Las consultas sueltas sí llegan: el problema está en el servidor. Pega también servidor.log de la carpeta del informe.';
-  res('aviso', 'Por qué el servidor no conecta: ' + causa, d);
+  if (u && Object.keys(u.deOtros).length) causa = 'la consola responde desde otra IP que la configurada en el servidor.';
+  else if (!sigue) causa = 'la consola tampoco responde a esta prueba: la red (WiFi, router o consola) se ha cortado para todos.';
+  else if (propia.startsWith('ok') && hija.startsWith('ok')) causa = 'las consultas sueltas sí llegan: el problema está en el servidor.';
+  else if (propia.startsWith('ok')) causa = 'la red va bien, pero los programas nuevos no pueden enviar a la consola. Lo más probable es el permiso «Red local» de macOS (Ajustes del sistema → Privacidad y seguridad → Red local) de la app desde la que lanzas la prueba.';
+  else causa = 'la red va bien para la conexión que ya estaba abierta, pero no para las nuevas. No es la WiFi: o macOS las bloquea o la consola no acepta más.';
+  res('aviso', 'El servidor no conecta: ' + causa, d);
 }
 
 function resolverMdns(nombre) {
@@ -1015,12 +1040,14 @@ async function escenas() {
   else res('aviso', 'El servidor no terminó de comprobar la escena en 30 s.');
   const { si, no } = await leerLista(esperadas.filter((a) => !a.startsWith('/headamp/')));
   const vuelta = cambiados.filter((a) => iguales(V[a], V0[a]));
-  const otros = si.filter((a) => !cambiados.includes(a) && !iguales(V[a], V0[a], 0.002));
+  // Lo que movió otra persona durante la prueba no es un fallo de la escena, y se respeta (no se vuelve a poner).
+  const movidos = new Set(ajenos.map((x) => x.addr));
+  const otros = si.filter((a) => !cambiados.includes(a) && !movidos.has(a) && !iguales(V[a], V0[a], 0.002));
   crudo.escena = { enviados, ms: Date.now() - t0, restaurados: vuelta.length, cambiados: cambiados.length, distintos: otros.map((a) => [a, V[a], V0[a]]), sinRespuesta: no };
   res(vuelta.length === cambiados.length ? 'ok' : 'fallo', `Carga de escena (${enviados} parámetros): ${vuelta.length} de ${cambiados.length} cambios deshechos.`,
     cambiados.filter((a) => !iguales(V[a], V0[a])).slice(0, 8).map((a) => `${a}: quedó ${fmt(V[a])}, era ${fmt(V0[a])}`));
   res(otros.length ? 'fallo' : 'ok', otros.length ? `${otros.length} parámetros quedaron distintos tras cargar la escena:` : 'El resto de la consola quedó idéntico tras cargar la escena.',
-    otros.slice(0, 10).map((a) => `${a}: ${fmt(V[a])} (era ${fmt(V0[a])})`));
+    otros.slice(0, 10).map((a) => `${a}: ${fmt(V[a])} (era ${fmt(V0[a])}; en la escena guardada ${fmt(e?.valores?.[a])})`));
   for (const a of [...otros, ...cambiados]) if (!iguales(V[a], V0[a], 0.002)) escribir(a, V0[a]); // se deja como estaba
   await esperar(300);
 }
@@ -1336,6 +1363,7 @@ async function ruteoEscritura() {
       const prueba = async (v) => { escribir(a, v, T[a] || 'i'); await esperar(300); return (await leer(a, 800))?.value; };
       const off = await prueba(18), sobra = await prueba(19), otra = await prueba(v0 === 0 ? 1 : 0);
       escribir(a, v0, T[a] || 'i');
+      await esperar(300);
       const vuelta = (await leer(a, 800))?.value;
       const v = (x) => (x == null ? 'sin respuesta' : String(x));
       crudo.ruteoEntrada = { canal: TC, off, sobra, otra, vuelta };
@@ -1420,10 +1448,12 @@ async function final() {
   const distintos = si.filter((a) => !iguales(V[a], V0[a], 0.002));
   const deOtros = distintos.filter((a) => !nuestros.has(a));
   const mios = distintos.filter((a) => nuestros.has(a));
+  crudo.ajenos = ajenos;
   crudo.final = { distintos: distintos.map((a) => [a, V[a], V0[a]]) };
   res(mios.length ? 'fallo' : 'ok', mios.length ? `${mios.length} parámetros tocados por la prueba no volvieron a su valor:` : 'Toda la consola está como al empezar.',
     mios.slice(0, 10).map((a) => `${a}: ${fmt(V[a])} (era ${fmt(V0[a])})`));
-  if (deOtros.length) res('aviso', `${deOtros.length} parámetros cambiaron durante la prueba sin que la prueba los tocara (¿alguien movió algo?):`, deOtros.slice(0, 8).map((a) => `${a}: ${fmt(V[a])} (era ${fmt(V0[a])})`));
+  if (deOtros.length) res('aviso', `${deOtros.length} parámetros cambiaron durante la prueba sin que la prueba los tocara (alguien movió algo; se deja como lo puso):`,
+    deOtros.slice(0, 8).map((a) => `${a}: ${fmt(V[a])} (era ${fmt(V0[a])})${ajenos.some((x) => x.addr === a) ? ' a las ' + ajenos.filter((x) => x.addr === a).at(-1).hora : ''}`));
   if (deOtros.length || mios.length) info(`Si hace falta: node herramientas/probar-consola.js --restaurar ${path.relative(RAIZ, path.join(DIR, 'copia-consola.json'))}`);
 }
 
@@ -1512,6 +1542,7 @@ async function main() {
 
   if (!(await buscarConsola())) return terminar();
   await leerTodo();
+  vigilarAjenos = true; // a partir de aquí se apunta lo que cambie otra persona
   await medidores();
   await ruteoLectura();
   const servidorOk = await arrancarServidor();

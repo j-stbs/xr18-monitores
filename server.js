@@ -253,7 +253,7 @@ let lastSeen = 0;
 let connected = false;
 
 // Diagnóstico de la conexión: qué se manda, qué llega y de dónde (sale en /api/servidor y en el registro).
-const udpDiag = { enviados: 0, recibidos: 0, deOtros: {}, errores: {} };
+const udpDiag = { enviados: 0, recibidos: 0, deOtros: {}, errores: {}, broadcast: { enviados: 0, errores: {} } };
 function udpEnviado(e) {
   if (!e) { udpDiag.enviados++; return; }
   const k = e.code || e.message;
@@ -435,8 +435,9 @@ function tick() {
   // respondía a las consultas directas hasta haberla buscado así (las respuestas de otras IP se ignoran).
   if (!mixerIp || !connected) {
     const m = oscMessage('/xinfo');
-    // Los errores del broadcast no cuentan: alguna interfaz puede no tener red (no dicen nada de la consola).
-    for (const addr of broadcastAddresses()) udp.send(m, MIXER_PORT, addr, () => {});
+    // Los errores del broadcast van aparte y sin avisar: alguna interfaz puede no tener red (no dicen nada de la consola).
+    const bc = udpDiag.broadcast;
+    for (const addr of broadcastAddresses()) udp.send(m, MIXER_PORT, addr, (e) => { if (e) { const k = `${addr} ${e.code || e.message}`; bc.errores[k] = (bc.errores[k] || 0) + 1; } else bc.enviados++; });
   }
   if (!mixerIp) return;
   sendNow('/xinfo');
