@@ -354,7 +354,7 @@ Los nombres de canales, mezclas, grupos y escenas no se traducen.
 - Regenerar el video: `node herramientas/grabar-video.mjs` (macOS + Google Chrome; codifica con AVFoundation, sin ffmpeg).
   La banda sonora la sintetiza `herramientas/musica-video.mjs` (electrónica, 120 pulsaciones por minuto; los cortes de cámara caen a tiempo) y se une al video con `herramientas/unir-audio.swift`.
   Con instantes (`node herramientas/grabar-video.mjs 3 20 47`) solo saca fotogramas JPG en `dist/video-revision/` para revisar.
-- La demo usa «Roulette», de Lorenzo's Music (CC BY 3.0). `herramientas/pistas-demo.mjs` prepara el fragmento de `docs/audio/`.
+- La demo usa «Free Music and Free Beer», de Admiral Bob con SackJo22 (CC BY 3.0). `herramientas/pistas-demo.mjs` prepara el fragmento de `docs/audio/`.
 - La página se publica aparte: `docs/` se copia en el repositorio público `j-stbs/xr18-monitores-manual` con `sh herramientas/publicar-manual.sh`.
   Ese repositorio solo contiene `docs/`.
 - `docs/` está marcado `export-ignore`: no viaja en los ZIP de las versiones ni en las actualizaciones.
@@ -445,7 +445,7 @@ que suene música por las salidas (los amplificadores pueden estar apagados). Ma
 - [Open Sound Control](https://opensoundcontrol.stanford.edu), de Matt Wright y Adrian Freed (CNMAT): el protocolo abierto que usa la consola.
 - [QR Code generator](https://www.nayuki.io/page/qr-code-generator-library), de Project Nayuki.
 - [three.js](https://threejs.org): la escena en 3D del video.
-- [«Roulette»](https://ccmixter.org/files/tmray/42189), de Lorenzo's Music en ccMixter: la canción de la demo.
+- [«Free Music and Free Beer»](https://ccmixter.org/files/admiralbob77/38104), de Admiral Bob con SackJo22 en ccMixter: la canción de la demo.
 
 Licencias en [AVISOS.md](AVISOS.md).
 

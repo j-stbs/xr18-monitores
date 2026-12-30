@@ -261,6 +261,7 @@ XRIdioma.cargar({
   "Ver todos": "Show all",
   "Ocultar todos": "Hide all",
   "Retorno FX": "FX return",
+  "Retorno FX {}": "FX return {}",
   "esta mezcla": "this mix",
   "la mezcla {}-{}": "mix {}-{}",
   "Marcados: los canales que aparecen en el móvil de quien elige {}. Un canal oculto sigue sonando en la mezcla con su nivel actual; solo que el músico no lo ve ni lo puede mover. Si la mezcla no se ofrece, no aparece en la lista de los músicos (quien ya estaba en ella vuelve a elegir).": "Ticked: the channels that appear on the phone of whoever chooses {*}. A hidden channel keeps playing in the mix at its current level; the musician just can't see it or move it. If the mix isn't offered, it doesn't appear in the musicians' list (anyone already in it has to choose again).",

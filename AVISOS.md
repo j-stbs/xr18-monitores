@@ -44,9 +44,9 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 
 ## Página y video
 
-- **Música de la demo**: fragmento de [«Roulette»](https://ccmixter.org/files/tmray/42189), de Lorenzo's Music (tmray),
-  [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Cambios: recorte, mezcla a mono, niveles igualados, sin el saxo y con
-  una claqueta añadida.
+- **Música de la demo**: fragmento de [«Free Music and Free Beer»](https://ccmixter.org/files/admiralbob77/38104), de Admiral Bob con SackJo22,
+  [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Cambios: recorte de 8 compases, mezcla a mono, niveles igualados, sin la
+  guitarra solista y con una claqueta añadida.
 - **Animación del video**: usa [three.js](https://threejs.org) r128, Copyright (c) 2010-2021 three.js authors. Licencia MIT.
 - La música del video se sintetiza con `herramientas/musica-video.mjs`.
 

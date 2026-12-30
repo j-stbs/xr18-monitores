@@ -1,21 +1,22 @@
 // Prepara las pistas de la demo de la portada (docs/audio/*.m4a) a partir de las pistas originales.
-//   Canción: «Roulette», de Lorenzo's Music (tmray). Licencia CC BY 3.0. https://ccmixter.org/files/tmray/42189
-//   Uso (Mac): node herramientas/pistas-demo.mjs <carpeta con Vocals, Guitar_1, Guitar_2, Wurlitzer, Bass y Drums .flac> [salida]
-// Recorta 8 compases (32 pulsos), los pasa a mono, iguala niveles y añade una claqueta que sigue a la batería.
+//   Canción: «Free Music and Free Beer», de Admiral Bob con SackJo22. Licencia CC BY 3.0. https://ccmixter.org/files/admiralbob77/38104
+//   Uso (Mac): node herramientas/pistas-demo.mjs <carpeta con vocals, rhythm_guitar, piano, organ, bass y drums .mp3> [salida]
+// Recorta 8 compases de la segunda estrofa (32 pulsos), los pasa a mono, iguala niveles y añade una claqueta.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import { execFileSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 const [ent, sal = fileURLToPath(new URL('../docs/audio/', import.meta.url))] = process.argv.slice(2);
 if (!ent) { console.error('Falta la carpeta con las pistas originales.'); process.exit(1); }
 const SR = 44100, tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pistas-')); fs.mkdirSync(sal, { recursive: true });
-// Pulsos de la canción (s), medidos en la batería: del 20 al 52. El corte cae en el silencio que hay justo antes de cada estrofa.
-const PULSOS = [34.312, 35.010, 35.719, 36.417, 37.131, 37.839, 38.552, 39.256, 39.974, 40.702, 41.426, 42.134, 42.858, 43.556, 44.314, 45.028, 45.741, 46.434, 47.128, 47.846, 48.560, 49.268, 49.981, 50.685, 51.403, 52.132, 52.855, 53.563, 54.272, 54.980, 55.743, 56.457, 57.170];
+// La canción va a 125 pulsos por minuto exactos. El corte empieza en «Just hop up on the table and sing along» y acaba tras «note for note».
+const PULSOS = Array.from({ length: 33 }, (_, k) => 49.9242 + k * 0.48);
 const ANTES = 0.03, BORDE = 0.25, CRUCE = 0.02; // BORDE: vuelta de más a cada lado, para que el retardo del códec no se note al repetir
 const I0 = Math.round((PULSOS[0] - ANTES) * SR), N = Math.round((PULSOS[32] - PULSOS[0]) * SR);
-const PISTAS = { voz: [['Vocals'], 0.11], guitarra: [['Guitar_1', 'Guitar_2'], 0.085], teclas: [['Wurlitzer'], 0.09], bajo: [['Bass'], 0.13], bateria: [['Drums'], 0.12] };
+// Tercer dato: segundos antes del final en que ya entra lo que sonaba antes del principio (el «Just» de «Just hop up», en vez de la frase siguiente).
+const PISTAS = { voz: [['vocals'], 0.11, 0.24], guitarra: [['rhythm_guitar'], 0.085], teclas: [['piano', 'organ'], 0.09], bajo: [['bass'], 0.13], bateria: [['drums'], 0.12] };
 
 function lee(f) {
-  const w = path.join(tmp, 'a.wav'); execFileSync('afconvert', ['-f', 'WAVE', '-d', `LEI16@${SR}`, path.join(ent, f + '.flac'), w]);
+  const w = path.join(tmp, 'a.wav'); execFileSync('afconvert', ['-f', 'WAVE', '-d', `LEI16@${SR}`, '-c', '1', path.join(ent, f + '.mp3'), w]);
   const b = fs.readFileSync(w); let o = 12; while (b.toString('latin1', o, o + 4) !== 'data') o += 8 + b.readUInt32LE(o + 4);
-  const m = new Float64Array(b.readUInt32LE(o + 4) / 4); for (let i = 0; i < m.length; i++) m[i] = (b.readInt16LE(o + 8 + i * 4) + b.readInt16LE(o + 10 + i * 4)) / 65536;
+  const m = new Float64Array(b.readUInt32LE(o + 4) / 2); for (let i = 0; i < m.length; i++) m[i] = b.readInt16LE(o + 8 + i * 2) / 32768;
   return m;
 }
 function escribe(id, x) {
@@ -25,9 +26,9 @@ function escribe(id, x) {
   const w = path.join(tmp, id + '.wav'); fs.writeFileSync(w, b);
   execFileSync('afconvert', ['-f', 'm4af', '-d', 'aac', '-b', id === 'claqueta' ? '32000' : '64000', '-q', '127', '-s', '0', w, path.join(sal, id + '.m4a')]);
 }
-for (const [id, [fs_, obj]] of Object.entries(PISTAS)) {
-  const x = new Float64Array(N), c = Math.round(CRUCE * SR);
-  for (const f of fs_) { const a = lee(f); for (let i = 0; i < N; i++) { const k = i < N - c ? 0 : (i - N + c) / c; x[i] += a[I0 + i] * Math.cos(k * Math.PI / 2) + (k ? a[I0 + i - N] * Math.sin(k * Math.PI / 2) : 0); } }
+for (const [id, [fs_, obj, previo = 0]] of Object.entries(PISTAS)) {
+  const x = new Float64Array(N), c = Math.round(CRUCE * SR), F = N - Math.round(previo * SR);
+  for (const f of fs_) { const a = lee(f); for (let i = 0; i < N; i++) { const k = i < F - c ? 0 : Math.min(1, (i - F + c) / c); x[i] += a[I0 + i] * Math.cos(k * Math.PI / 2) + (k ? a[I0 + i - N] * Math.sin(k * Math.PI / 2) : 0); } }
   let e = 0, m = 0; for (const v of x) { e += v * v; m = Math.max(m, Math.abs(v)); }
   const g = Math.min(obj / Math.sqrt(e / N), 1.6 / m); // los picos que pasen de 0,7 se redondean
   for (let i = 0; i < N; i++) { const v = x[i] * g, s = Math.abs(v); x[i] = s < 0.7 ? v : Math.sign(v) * (0.7 + 0.2 * Math.tanh((s - 0.7) / 0.2)); }
