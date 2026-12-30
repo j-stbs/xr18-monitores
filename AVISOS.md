@@ -24,7 +24,7 @@ avísale y cumple la ley de tu país.
   Copyright (c) 2024 Jannes Ströhlein. Licencia MIT.
 - **Código QR** (`public/qr.js`): basado en [QR Code generator library](https://www.nayuki.io/page/qr-code-generator-library),
   Copyright (c) Project Nayuki. Licencia MIT.
-- **Node.js** (solo en los paquetes de Windows y Mac): Copyright Node.js contributors. Licencia MIT, con componentes bajo otras
+- **Node.js** (solo en los paquetes de Windows, Mac y Linux): Copyright Node.js contributors. Licencia MIT, con componentes bajo otras
   licencias; el texto completo va en `LICENCIA-Node.txt`, junto al programa.
 
 Texto de la licencia MIT, válido para los dos primeros:

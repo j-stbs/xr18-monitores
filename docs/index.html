@@ -113,7 +113,7 @@
     <h2>Lo que hace falta</h2>
     <div class="hace">
       <div><h3>Una Behringer XR18</h3><p>Con los in-ears o los monitores de cada músico en sus salidas Aux.</p></div>
-      <div><h3>Un ordenador</h3><p>Windows 10 u 11, o un Mac. Ahí se instala la app, una sola vez, y arranca sola. Los músicos solo usan el navegador. Vale un portátil modesto.</p></div>
+      <div><h3>Un ordenador</h3><p>Con Windows, Mac o Linux. Ahí se instala la app, una sola vez, y arranca sola. Los músicos solo usan el navegador. Vale un portátil modesto.</p></div>
       <div><h3>Un router Wi-Fi</h3><p>Conectado a la consola por cable. Cuando la XR18 crea su propia Wi-Fi, no deja que los equipos conectados se comuniquen entre sí, y los móviles no llegarían al ordenador. Con un router, sí.</p></div>
     </div>
   </section>
@@ -125,11 +125,13 @@
         <li>La conexión, las mezclas, los medidores, la EQ, las escenas y el ruteo, con una XR18 real (firmware 1.16).</li>
         <li>La versión 1.1 completa, con un simulador de la consola: permisos entre móviles, mezclas guardadas, deshacer y los intentos de entrar sin PIN.</li>
         <li>La instalación en Mac, en un equipo con Apple Silicon.</li>
+        <li>La instalación en Linux, en máquinas de prueba con Ubuntu (Intel/AMD y ARM) y el simulador.</li>
       </ul></div>
       <div><h3>Todavía no</h3><ul>
         <li>Lo nuevo de la 1.1 con una XR18 real: la mezcla unida a cada móvil, las mezclas guardadas y grabar desde la app.</li>
         <li>Muchos móviles a la vez en un directo largo.</li>
         <li>El instalador de la 1.1 en Windows, y en un Mac con Intel.</li>
+        <li>Linux con una XR18 real, con escritorio o en una Raspberry Pi.</li>
         <li>Otras consolas de la serie X AIR o M AIR.</li>
       </ul></div>
     </div>
@@ -147,14 +149,28 @@
       <details><summary>¿Sirve con otras consolas?</summary><p>Está hecho y probado con la XR18. Con otras no lo hemos comprobado.</p></details>
     </div>
   </section>
+  <section class="ancho bloque" id="gracias">
+    <h2>Gracias</h2>
+    <p class="intro">Este proyecto es gratis porque antes otras personas compartieron su trabajo. Estos son los recursos en los que más se apoya.</p>
+    <ul class="gracias">
+      <li><h3><a href="https://nodejs.org">Node.js</a></h3><p class="de">Colaboradores de Node.js · MIT</p><p>Todo el servidor funciona con él, sin más paquetes. Va dentro de cada descarga.</p></li>
+      <li><h3><a href="https://github.com/JannesStroehlein/Patchbay">Patchbay</a></h3><p class="de">Jannes Ströhlein · MIT</p><p>Los datos de todos los efectos de la consola: nombres, rangos y unidades de cada ajuste.</p></li>
+      <li><h3><a href="https://github.com/pmaillot/X32-Behringer">X32-Behringer</a></h3><p class="de">Patrick-Gilles Maillot · GPL v3</p><p>Años de investigación y documentación sobre cómo hablan estas consolas. Sirvió de referencia; no se incluye código suyo.</p></li>
+      <li><h3><a href="https://opensoundcontrol.stanford.edu">Open Sound Control</a></h3><p class="de">Matt Wright y Adrian Freed, CNMAT · Especificación abierta</p><p>El protocolo abierto con el que la app habla con la XR18.</p></li>
+      <li><h3><a href="https://www.nayuki.io/page/qr-code-generator-library">QR Code generator</a></h3><p class="de">Project Nayuki · MIT</p><p>El código que escanean los músicos para entrar.</p></li>
+      <li><h3><a href="https://threejs.org">three.js</a></h3><p class="de">Autores de three.js · MIT</p><p>La escena en 3D del video.</p></li>
+      <li><h3><a href="https://ccmixter.org/files/tmray/42189">«Roulette»</a></h3><p class="de">Lorenzo’s Music, en ccMixter · CC BY 3.0</p><p>La canción de la demo, compartida con sus pistas por separado.</p></li>
+    </ul>
+    <p class="aparte">Los detalles de cada licencia están en <a href="https://github.com/j-stbs/xr18-monitores/blob/main/AVISOS.md">AVISOS.md</a>. Estos proyectos no avalan este ni participan en él.</p>
+  </section>
 </main>
 
 <footer class="fin" id="empezar">
   <div class="ancho">
     <h2>Pruébalo en tu próximo ensayo</h2>
     <p>Es gratis y de código abierto. Instálalo en un ordenador conectado a la red de la consola: pregunta un PIN y un nombre para la red, y muestra el código que escanean los músicos.</p>
-    <div class="acc"><a class="btn pri" href="https://github.com/j-stbs/xr18-monitores/releases/latest/download/XR18Web-Windows.zip">Descargar para Windows</a><a class="btn pri" href="https://github.com/j-stbs/xr18-monitores/releases/latest/download/XR18Web-Mac.zip">Descargar para Mac</a><a class="btn sec" href="manual.html#instalar">Ver cómo se instala</a></div>
-    <p class="otros">Windows 10 y 11 · macOS 13.5 o posterior, Apple Silicon o Intel · <a href="https://github.com/j-stbs/xr18-monitores/releases">Todas las versiones</a> · <a href="https://github.com/j-stbs/xr18-monitores">Código en GitHub</a> · <a href="https://github.com/j-stbs/xr18-monitores/issues">Avisar de un fallo</a></p>
+    <div class="acc"><a class="btn pri" href="https://github.com/j-stbs/xr18-monitores/releases/latest/download/XR18Web-Windows.zip">Descargar para Windows</a><a class="btn pri" href="https://github.com/j-stbs/xr18-monitores/releases/latest/download/XR18Web-Mac.zip">Descargar para Mac</a><a class="btn pri" href="https://github.com/j-stbs/xr18-monitores/releases/latest/download/XR18Web-Linux.tar.gz">Descargar para Linux</a><a class="btn sec" href="manual.html#instalar">Ver cómo se instala</a></div>
+    <p class="otros">Windows 10 y 11 · macOS 13.5 o posterior, Apple Silicon o Intel · Linux de 64 bits con systemd, x86 o ARM · <a href="https://github.com/j-stbs/xr18-monitores/releases">Todas las versiones</a> · <a href="https://github.com/j-stbs/xr18-monitores">Código en GitHub</a> · <a href="https://github.com/j-stbs/xr18-monitores/issues">Avisar de un fallo</a> · <a href="#gracias">Agradecimientos</a></p>
     <small>Monitores XR18 · © 2026 · Proyecto independiente, sin relación con Behringer. Behringer, XR18, X AIR y Ultranet son nombres de sus dueños. <a href="https://github.com/j-stbs/xr18-monitores/blob/main/AVISOS.md">Avisos legales y licencias</a>. Página, video y música del video creados con la ayuda de Claude.</small>
   </div>
 </footer>

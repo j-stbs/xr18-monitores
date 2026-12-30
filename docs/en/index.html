@@ -109,7 +109,7 @@
     <h2>What you need</h2>
     <div class="hace">
       <div><h3>A Behringer XR18</h3><p>With each musician’s in-ears or wedge on its Aux outputs.</p></div>
-      <div><h3>A computer</h3><p>Windows 10 or 11, or a Mac. You install the app there once and it starts by itself. Musicians only use their browser. A modest laptop is enough.</p></div>
+      <div><h3>A computer</h3><p>Running Windows, macOS or Linux. You install the app there once and it starts by itself. Musicians only use their browser. A modest laptop is enough.</p></div>
       <div><h3>A Wi-Fi router</h3><p>Wired to the console. When the XR18 creates its own Wi-Fi, it doesn’t let connected devices talk to each other, so the phones couldn’t reach the computer. With a router, they can.</p></div>
     </div>
   </section>
@@ -121,11 +121,13 @@
         <li>Connection, mixes, meters, EQ, scenes and routing, with a real XR18 (firmware 1.16).</li>
         <li>All of version 1.1 against a console simulator: permissions between phones, saved mixes, undo, and attempts to get in without the PIN.</li>
         <li>The Mac installation, on an Apple Silicon machine.</li>
+        <li>The Linux installation, on Ubuntu test machines (Intel/AMD and ARM) with the simulator.</li>
       </ul></div>
       <div><h3>Not yet</h3><ul>
         <li>What’s new in 1.1 with a real XR18: mixes tied to each phone, saved mixes and recording from the app.</li>
         <li>Many phones at once during a long show.</li>
         <li>The 1.1 installer on Windows, and on an Intel Mac.</li>
+        <li>Linux with a real XR18, on a desktop system or on a Raspberry Pi.</li>
         <li>Other X AIR or M AIR consoles.</li>
       </ul></div>
     </div>
@@ -139,9 +141,23 @@
       <details><summary>What if the computer or the Wi-Fi fails mid-show?</summary><p>The console keeps playing with the last mix. You only lose control from the phones until it comes back.</p></details>
       <details><summary>Can a musician ruin the room sound?</summary><p>No. The server rejects any change to the PA, names or processing that doesn’t carry the engineer’s PIN. And if someone starts guessing PINs, it stops accepting them for a while.</p></details>
       <details><summary>Can someone get into another player’s mix?</summary><p>Only with permission. Each mix is tied to the phone that chose it. If someone else wants it, the owner and the engineer get a request and either one decides. The engineer can also assign or release mixes, or turn this lock off.</p></details>
-      <details><summary>Which languages does it speak?</summary><p>English and Spanish. Each phone uses its own, and a button switches it. The installers are still only in Spanish.</p></details>
+      <details><summary>Which languages does it speak?</summary><p>English and Spanish. Each phone uses its own, and a button switches it. The Windows installer is still only in Spanish.</p></details>
       <details><summary>Does it work with other consoles?</summary><p>It’s built for and tested with the XR18. We haven’t checked any others.</p></details>
     </div>
+  </section>
+  <section class="ancho bloque" id="thanks">
+    <h2>Thank you</h2>
+    <p class="intro">This project is free because other people shared their work first. These are the ones it leans on most.</p>
+    <ul class="gracias">
+      <li><h3><a href="https://nodejs.org">Node.js</a></h3><p class="de">Node.js contributors · MIT</p><p>The whole server runs on it, with no other packages. It comes inside every download.</p></li>
+      <li><h3><a href="https://github.com/JannesStroehlein/Patchbay">Patchbay</a></h3><p class="de">Jannes Ströhlein · MIT</p><p>The data behind every effect on the console: names, ranges and units of each setting.</p></li>
+      <li><h3><a href="https://github.com/pmaillot/X32-Behringer">X32-Behringer</a></h3><p class="de">Patrick-Gilles Maillot · GPL v3</p><p>Years of research and documentation on how these consoles talk. A reference; none of its code is included.</p></li>
+      <li><h3><a href="https://opensoundcontrol.stanford.edu">Open Sound Control</a></h3><p class="de">Matt Wright and Adrian Freed, CNMAT · Open specification</p><p>The open protocol the app uses to talk to the XR18.</p></li>
+      <li><h3><a href="https://www.nayuki.io/page/qr-code-generator-library">QR Code generator</a></h3><p class="de">Project Nayuki · MIT</p><p>The code musicians scan to get in.</p></li>
+      <li><h3><a href="https://threejs.org">three.js</a></h3><p class="de">three.js authors · MIT</p><p>The 3D scene in the video.</p></li>
+      <li><h3><a href="https://ccmixter.org/files/tmray/42189">“Roulette”</a></h3><p class="de">Lorenzo’s Music, on ccMixter · CC BY 3.0</p><p>The song in the demo, shared with its separate tracks.</p></li>
+    </ul>
+    <p class="aparte">License details in <a href="https://github.com/j-stbs/xr18-monitores/blob/main/AVISOS.md">AVISOS.md</a>. These projects don’t endorse this one or have any part in it.</p>
   </section>
 </main>
 
@@ -149,8 +165,8 @@
   <div class="ancho">
     <h2>Try it at your next rehearsal</h2>
     <p>It’s free and open source. Install it on a computer connected to the console’s network: it asks for a PIN and a network name, and shows the code your musicians scan.</p>
-    <div class="acc"><a class="btn pri" href="https://github.com/j-stbs/xr18-monitores/releases/latest/download/XR18Web-Windows.zip">Download for Windows</a><a class="btn pri" href="https://github.com/j-stbs/xr18-monitores/releases/latest/download/XR18Web-Mac.zip">Download for Mac</a><a class="btn sec" href="manual.html#install">See how to install it</a></div>
-    <p class="otros">Windows 10 and 11 · macOS 13.5 or later, Apple Silicon or Intel · <a href="https://github.com/j-stbs/xr18-monitores/releases">All versions</a> · <a href="https://github.com/j-stbs/xr18-monitores">Code on GitHub</a> · <a href="https://github.com/j-stbs/xr18-monitores/issues">Report a problem</a></p>
+    <div class="acc"><a class="btn pri" href="https://github.com/j-stbs/xr18-monitores/releases/latest/download/XR18Web-Windows.zip">Download for Windows</a><a class="btn pri" href="https://github.com/j-stbs/xr18-monitores/releases/latest/download/XR18Web-Mac.zip">Download for Mac</a><a class="btn pri" href="https://github.com/j-stbs/xr18-monitores/releases/latest/download/XR18Web-Linux.tar.gz">Download for Linux</a><a class="btn sec" href="manual.html#install">See how to install it</a></div>
+    <p class="otros">Windows 10 and 11 · macOS 13.5 or later, Apple Silicon or Intel · 64-bit Linux with systemd, x86 or ARM · <a href="https://github.com/j-stbs/xr18-monitores/releases">All versions</a> · <a href="https://github.com/j-stbs/xr18-monitores">Code on GitHub</a> · <a href="https://github.com/j-stbs/xr18-monitores/issues">Report a problem</a> · <a href="#thanks">Thanks</a></p>
     <small>XR18 Monitors · © 2026 · Independent project, not affiliated with Behringer. Behringer, XR18, X AIR and Ultranet are names of their owners. <a href="https://github.com/j-stbs/xr18-monitores/blob/main/AVISOS.md">Legal notices and licenses</a>. Page, video and the video’s music created with help from Claude.</small>
   </div>
 </footer>

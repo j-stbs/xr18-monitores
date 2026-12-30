@@ -1,0 +1,58 @@
+MONITORES XR18 · Instalación en Linux
+=====================================
+(English below)
+
+Hace falta un sistema de 64 bits con systemd y glibc 2.28 o posterior: Ubuntu 20.04, Debian 10, Fedora, Linux Mint 20,
+Raspberry Pi OS de 64 bits… Sirve para procesadores x86-64 y ARM. No hay que instalar Node.js: va incluido.
+
+Instalar
+--------
+1. Descomprime el paquete y abre una terminal en la carpeta:
+       tar -xzf XR18Web-Linux.tar.gz
+       cd XR18Web-Linux-*
+2. Ejecuta el instalador. Pide tu contraseña de administrador:
+       bash instalar.sh
+3. Pregunta el PIN del técnico, el nombre en la red (por defecto "mezcla": se entrará con mezcla.local) y si quieres
+   evitar el reposo del equipo (recomendado).
+4. Abre http://localhost/servidor en ese equipo: muestra las direcciones y el código QR para los músicos.
+   También aparece en el menú de aplicaciones como "Monitores XR18 - Servidor".
+
+Qué queda instalado
+-------------------
+- El servicio "xr18web", que arranca con el equipo, sin iniciar sesión, y se vuelve a lanzar solo si se cae.
+  Funciona con un usuario propio sin privilegios.
+- La app, en /opt/xr18web. La configuración, las escenas y el registro, en /var/lib/xr18web.
+- Si usas ufw o firewalld, reglas que solo dejan entrar desde la red local.
+
+Actualizar: la app avisa cuando hay una versión nueva en GitHub y se actualiza desde la vista del servidor. También puedes
+volver a ejecutar instalar.sh con un paquete nuevo: conserva la configuración y las escenas, y sirve para cambiar el PIN.
+
+Ver qué hace:   systemctl status xr18web     ·     sudo tail -f /var/lib/xr18web/registro/servidor.log
+Desinstalar:    sudo bash /opt/xr18web/desinstalar.sh
+
+El botón "Grabar" de la app solo funciona con un Mac. En Linux puedes grabar la consola por USB con un programa como Ardour.
+
+Manual: https://j-stbs.github.io/xr18-monitores-manual/manual.html
+
+
+XR18 MONITORS · Installing on Linux
+===================================
+Needs a 64-bit system with systemd and glibc 2.28 or later: Ubuntu 20.04, Debian 10, Fedora, Linux Mint 20, 64-bit
+Raspberry Pi OS… on x86-64 or ARM. Node.js is included.
+
+1. Extract the package and open a terminal in its folder:
+       tar -xzf XR18Web-Linux.tar.gz
+       cd XR18Web-Linux-*
+2. Run the installer. It asks for your administrator password:
+       bash instalar.sh
+3. It asks for the engineer's PIN, the network name (the default is "mezcla": musicians open mezcla.local) and whether to keep
+   the computer awake (recommended).
+4. Open http://localhost/servidor on that computer: it shows the addresses and the QR code for the musicians.
+
+It runs as the "xr18web" service, under its own unprivileged user, and starts with the computer. The app is in /opt/xr18web and
+your settings and scenes are in /var/lib/xr18web. Run instalar.sh again to update or to change the PIN.
+Uninstall: sudo bash /opt/xr18web/desinstalar.sh
+
+The app's "Record" button only works on a Mac.
+
+Guide: https://j-stbs.github.io/xr18-monitores-manual/en/manual.html

@@ -15,7 +15,7 @@ El servidor cuenta como **un solo cliente** para la consola, se conecte quien se
 
 | Quién | Qué hace |
 |---|---|
-| **Quien instala** (una vez) | **Windows**: descarga [`XR18Web-Windows.zip`](https://github.com/j-stbs/xr18-monitores/releases/latest/download/XR18Web-Windows.zip), lo descomprime y ejecuta **Instalar.cmd**. **Mac**: descarga [`XR18Web-Mac.zip`](https://github.com/j-stbs/xr18-monitores/releases/latest/download/XR18Web-Mac.zip) y arrastra la app a Aplicaciones. Preguntan el PIN y el nombre en la red. |
+| **Quien instala** (una vez) | **Windows**: descarga [`XR18Web-Windows.zip`](https://github.com/j-stbs/xr18-monitores/releases/latest/download/XR18Web-Windows.zip), lo descomprime y ejecuta **Instalar.cmd**. **Mac**: descarga [`XR18Web-Mac.zip`](https://github.com/j-stbs/xr18-monitores/releases/latest/download/XR18Web-Mac.zip) y arrastra la app a Aplicaciones. **Linux**: descarga [`XR18Web-Linux.tar.gz`](https://github.com/j-stbs/xr18-monitores/releases/latest/download/XR18Web-Linux.tar.gz), descomprímelo y ejecuta `bash instalar.sh`. Preguntan el PIN y el nombre en la red. |
 | **El día del servicio** | Enciende la XR18 y el PC. El servidor arranca solo. En la vista del servidor (acceso del escritorio), *Consola* debe decir **Conectada**. |
 | **Músicos** | Se conectan a la misma Wi-Fi que el PC y abren `mezcla.local/` (o la IP, o el QR). Eligen su mezcla y **arrastran** los faders. ★ fija sus canales arriba, ↶ deshace y *Mi mezcla* guarda y carga. |
 | **Técnico** | `mezcla.local/tecnico` + PIN. Capas LR / Mezclas / FX, páginas de canales y editor de canal (toca el nombre). En *Herramientas*: mensajes, dispositivos, ganancia, historial, escenas, grupos, salidas, efectos y ruteo. También **Acoples**. |
@@ -24,10 +24,11 @@ El servidor cuenta como **un solo cliente** para la consola, se conecte quien se
 ### Qué está probado y qué no
 
 Probado con una XR18 real (firmware 1.16): conexión, mezclas, medidores, EQ, escenas y ruteo. Lo nuevo de la 1.1 se ha probado con el
-simulador, y la app de Mac en un equipo con Apple Silicon. **Sin probar todavía**:
+simulador, la app de Mac en un equipo con Apple Silicon y la instalación en Linux en máquinas de prueba con Ubuntu. **Sin probar todavía**:
 
 - con la consola real: la mezcla unida a cada móvil, las mezclas guardadas y grabar desde la app;
 - muchos móviles a la vez en un directo largo;
+- Linux con la consola real, con escritorio o en una Raspberry Pi;
 - el instalador de la 1.1 en Windows, la app en un Mac con Intel y otras consolas de las series X AIR y M AIR.
 
 Pruébalo en un ensayo antes de un directo y guarda una escena de tu consola. Se ofrece tal cual, sin garantía (licencia MIT).
@@ -68,6 +69,16 @@ El resto de este README es la referencia técnica.
    desde GitHub), lanza `servicio.js` con el puerto 80, evita el reposo y ofrece arrancar al iniciar sesión.
 3. Va firmada solo «ad hoc»: la primera vez hay que permitirla en *Ajustes del Sistema → Privacidad y seguridad*.
 
+### En Linux (servicio de systemd)
+
+1. `npm run empaquetar:linux` crea `dist/XR18Web-Linux.tar.gz`, con Node.js LTS para x86-64 y ARM de 64 bits. Instrucciones para
+   quien instala: `linux/LEEME.txt`.
+2. `linux/instalar.sh` pregunta el PIN, el nombre en la red y si evitar el reposo. Deja la app en `/opt/xr18web`, los datos en
+   `/var/lib/xr18web` y el servicio `xr18web`, con un usuario propio que solo puede escribir en esas carpetas y abrir el puerto 80.
+   Si `ufw` o `firewalld` están activos, añade reglas solo para redes privadas. `--desatendido` instala sin preguntas.
+3. `herramientas/probar-linux.sh` lo prueba de principio a fin contra el simulador; GitHub Actions lo ejecuta en cada cambio
+   (`.github/workflows/linux.yml`), y comprueba que el servidor arranca en Debian, Fedora, Rocky Linux, openSUSE y Arch.
+
 ### Direcciones fáciles y vista del servidor
 
 - El servidor responde por **mDNS** como `http://mezcla.local` (`"nombreRed"` en config.json; `""` lo desactiva).
@@ -99,8 +110,8 @@ El resto de este README es la referencia técnica.
 - **Publicar una versión**:
   1. sube `"version"` en package.json y haz un commit;
   2. crea la etiqueta `vX.Y.Z` y súbela con `git push --tags`;
-  3. crea la *release* en GitHub; el texto que pongas es el que se ve en el aviso. Adjunta `dist/XR18Web-Windows.zip` y
-     `dist/XR18Web-Mac.zip` con esos mismos nombres: los botones de descarga de la página apuntan a ellos.
+  3. crea la *release* en GitHub; el texto que pongas es el que se ve en el aviso. Adjunta `dist/XR18Web-Windows.zip`,
+     `dist/XR18Web-Mac.zip` y `dist/XR18Web-Linux.tar.gz` con esos mismos nombres: los botones de descarga de la página apuntan a ellos.
 
   La etiqueta tiene que coincidir con package.json. Si no coincide, la actualización se rechaza.
 
@@ -425,6 +436,18 @@ que suene música por las salidas (los amplificadores pueden estar apagados). Ma
 ## Probar sin consola
 
 `npm run simulador` en una terminal y `XR_IP=127.0.0.1 npm start` en otra.
+
+## Agradecimientos
+
+- [Node.js](https://nodejs.org): todo el servidor funciona con él, sin más paquetes.
+- [Patchbay](https://github.com/JannesStroehlein/Patchbay), de Jannes Ströhlein: los datos de todos los efectos.
+- [X32-Behringer](https://github.com/pmaillot/X32-Behringer), de Patrick-Gilles Maillot: referencia para entender el protocolo.
+- [Open Sound Control](https://opensoundcontrol.stanford.edu), de Matt Wright y Adrian Freed (CNMAT): el protocolo abierto que usa la consola.
+- [QR Code generator](https://www.nayuki.io/page/qr-code-generator-library), de Project Nayuki.
+- [three.js](https://threejs.org): la escena en 3D del video.
+- [«Roulette»](https://ccmixter.org/files/tmray/42189), de Lorenzo's Music en ccMixter: la canción de la demo.
+
+Licencias en [AVISOS.md](AVISOS.md).
 
 ## Notas
 

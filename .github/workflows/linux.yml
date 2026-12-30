@@ -1,0 +1,40 @@
+# Prueba el paquete de Linux: lo instala en máquinas de usar y tirar, contra el simulador de la consola.
+name: Linux
+on:
+  push:
+    paths: ['*.js', 'public/**', 'linux/**', 'herramientas/*linux*', '.github/workflows/linux.yml']
+  workflow_dispatch:
+    inputs:
+      publicado: { description: 'Probar la descarga publicada en lugar de crearla', type: boolean, default: false }
+permissions: { contents: read }
+jobs:
+  instalar:
+    strategy: { fail-fast: false, matrix: { maquina: [ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm] } }
+    runs-on: ${{ matrix.maquina }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - name: Revisar los scripts
+        run: shellcheck -S warning linux/*.sh herramientas/probar-linux.sh
+      - name: Crear el paquete
+        if: ${{ !inputs.publicado }}
+        run: node herramientas/empaquetar-linux.js
+      - name: Bajar el paquete publicado
+        if: ${{ inputs.publicado }}
+        run: mkdir -p dist && curl -fL -o dist/XR18Web-Linux.tar.gz "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/XR18Web-Linux.tar.gz"
+      - name: Avahi y ufw
+        run: sudo apt-get update -q >/dev/null; sudo apt-get install -y -q avahi-daemon avahi-utils ufw >/dev/null
+      - name: Instalar, tumbar, reinstalar y desinstalar
+        run: sudo CI=true PATH="$PATH" bash herramientas/probar-linux.sh dist/XR18Web-Linux.tar.gz
+      - name: Otras distribuciones (que el servidor arranque)
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir otras && tar -xzf dist/XR18Web-Linux.tar.gz -C otras --strip-components 1
+          arq=$([ "$(uname -m)" = x86_64 ] && echo x64 || echo arm64); mal=0
+          for i in debian:11 debian:12 fedora:latest rockylinux:8 opensuse/leap:15.6 archlinux:latest; do
+            [ "$arq/$i" = arm64/archlinux:latest ] && continue # Arch no publica imagen para ARM
+            if docker run --rm -v "$PWD/otras:/p:ro" "$i" sh -c "
+              /p/node/$arq/node /p/app/servicio.js --datos /tmp/d & sleep 4
+              /p/node/$arq/node -e 'fetch(\"http://127.0.0.1:8080/api/servidor\").then((r)=>r.json()).then((e)=>console.log(e.version,e.node),()=>process.exit(1))' && /p/node/$arq/node -v && bash -n /p/instalar.sh" >salida.txt 2>&1
+            then echo "✅ $i"; else echo "❌ $i"; tail -n 3 salida.txt; mal=1; fi
+          done; exit $mal

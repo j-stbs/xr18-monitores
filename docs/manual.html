@@ -58,7 +58,7 @@
       <table class="tabla">
         <tr><th>Equipo</th><th>Para qué</th></tr>
         <tr><td>Consola <b>Behringer XR18</b></td><td>La mesa. Los in-ears o monitores van en sus salidas Aux.</td></tr>
-        <tr><td><b>PC con Windows 10 u 11, o un Mac</b></td><td>Hace de puente entre la consola y los móviles. Es el único sitio donde se instala algo, y arranca solo. En Mac, macOS 13.5 o posterior. Vale un portátil modesto.</td></tr>
+        <tr><td><b>Ordenador con Windows, Mac o Linux</b></td><td>Hace de puente entre la consola y los móviles. Es el único sitio donde se instala algo, y arranca solo. Windows 10 u 11, macOS 13.5 o posterior, o un Linux de 64 bits con systemd. Vale un portátil modesto.</td></tr>
         <tr><td><b>Router Wi-Fi</b></td><td>Conectado a la consola por cable. Cuando la XR18 crea su propia Wi-Fi (modo <i>Access Point</i>), no deja que los equipos conectados se comuniquen entre sí: los móviles no llegarían al ordenador. Además, admite 4 equipos como máximo.</td></tr>
         <tr><td>Móviles y tabletas</td><td>Los músicos entran desde el navegador (Safari, Chrome…).</td></tr>
       </table>
@@ -100,12 +100,24 @@
         <li>Se abre la <a href="#servidor">vista del servidor</a> con la dirección y el código QR. Listo.</li>
       </ol>
       <p>La app queda en la <b>barra de menús</b>, arriba a la derecha, con el dibujo de tres faders. Desde ahí se abre la vista del servidor, se copia la dirección para los músicos, se cambia el PIN o se para el servidor. Mientras funciona, el Mac no se duerme solo; no cierres la tapa.</p>
+      <h3 id="linux">En Linux</h3>
+      <p>Hace falta un sistema de 64 bits con systemd: Ubuntu 20.04, Debian 10, Fedora, Raspberry Pi OS de 64 bits o más nuevos. No hay que instalar Node.js, va incluido.</p>
+      <ol class="pasos">
+        <li><b>Descarga</b> <a href="https://github.com/j-stbs/xr18-monitores/releases/latest/download/XR18Web-Linux.tar.gz"><code>XR18Web-Linux.tar.gz</code></a>.</li>
+        <li><b>Abre una terminal</b> en la carpeta de la descarga y ejecuta:<pre><code>tar -xzf XR18Web-Linux.tar.gz
+cd XR18Web-Linux-*
+bash instalar.sh</code></pre></li>
+        <li>Escribe tu contraseña de administrador y responde: el <b>PIN del técnico</b>, el <b>nombre en la red</b> y si quieres <b>evitar el reposo</b> (di que sí).</li>
+        <li>Abre <code>http://localhost/servidor</code> en ese equipo. Es la <a href="#servidor">vista del servidor</a>, con la dirección y el código QR. También está en el menú de aplicaciones.</li>
+      </ol>
+      <p>Queda como un <b>servicio que arranca con el equipo</b>, sin iniciar sesión, y se vuelve a levantar solo si se cae. La app va en <code>/opt/xr18web</code> y la configuración, las escenas y el registro en <code>/var/lib/xr18web</code>. Si usas <code>ufw</code> o <code>firewalld</code>, el instalador deja entrar solo a la red local. El botón <b>Grabar</b> no funciona en Linux: para grabar por USB usa un programa como Ardour.</p>
       <h3 id="probado">Qué está probado</h3>
-      <p>La conexión, las mezclas, los medidores, la EQ, las escenas y el ruteo se han probado con una XR18 real (firmware 1.16). Lo nuevo de la versión 1.1 se ha probado con un simulador de la consola. <b>Falta por probar</b>:</p>
+      <p>La conexión, las mezclas, los medidores, la EQ, las escenas y el ruteo se han probado con una XR18 real (firmware 1.16). Lo nuevo de la versión 1.1 se ha probado con un simulador de la consola, y la instalación en Linux, en máquinas de prueba con Ubuntu. <b>Falta por probar</b>:</p>
       <ul>
         <li>con una XR18 real: la mezcla unida a cada móvil, las mezclas guardadas y grabar desde la app;</li>
         <li>muchos móviles a la vez en un directo largo;</li>
         <li>el instalador de la 1.1 en Windows, y la app en un Mac con Intel;</li>
+        <li>Linux con una XR18 real, con escritorio o en una Raspberry Pi;</li>
         <li>otras consolas de las series X AIR y M AIR.</li>
       </ul>
       <p>Pruébalo en un ensayo antes de usarlo en un directo y guarda una escena de tu consola. Se ofrece tal cual, sin garantía. Si algo falla, <a href="https://github.com/j-stbs/xr18-monitores/issues">avísanos en GitHub</a>.</p>
@@ -117,7 +129,7 @@
       <h2>El día del servicio</h2>
       <ol class="pasos">
         <li><b>Enciende la XR18 y el router.</b> Espera a que la Wi-Fi del router esté disponible.</li>
-        <li><b>Enciende el PC o el Mac.</b> El servidor arranca solo y busca la consola. En Mac arranca al iniciar sesión.</li>
+        <li><b>Enciende el ordenador.</b> El servidor arranca solo y busca la consola. En Mac arranca al iniciar sesión.</li>
         <li>Mira la <b>vista del servidor</b>: en <i>Consola</i> debe poner <b>Conectada</b>.</li>
         <li>Los músicos se conectan a la misma Wi-Fi y entran en <code>mezcla.local/</code> o escanean el QR.</li>
         <li>El técnico entra en <code>mezcla.local/tecnico</code> con su PIN.</li>
@@ -442,10 +454,10 @@
         </ul>
       </details>
       <details><summary>Las pantallas de los músicos se quedan congeladas</summary>
-        <p>El PC ha entrado en reposo o se ha desconectado de la Wi-Fi. En Windows, vuelve a ejecutar el instalador y acepta «evitar el reposo». En Mac, no cierres la tapa. Conectar el PC por cable también ayuda.</p>
+        <p>El PC ha entrado en reposo o se ha desconectado de la Wi-Fi. En Windows, y en Linux vuelve a ejecutar el instalador y acepta «evitar el reposo». En Mac, no cierres la tapa. Conectar el PC por cable también ayuda.</p>
       </details>
       <details><summary>He olvidado el PIN del técnico</summary>
-        <p>En Windows, vuelve a ejecutar <b>Instalar.cmd</b> y escribe un PIN nuevo. En Mac, menú de la app → <b>Cambiar el PIN…</b> Las escenas y la configuración se conservan.</p>
+        <p>En Windows, vuelve a ejecutar <b>Instalar.cmd</b> y escribe un PIN nuevo; en Linux, <code>bash instalar.sh</code>. En Mac, menú de la app → <b>Cambiar el PIN…</b> Las escenas y la configuración se conservan.</p>
       </details>
       <details><summary>Dice «Demasiados intentos» al poner el PIN</summary>
         <p>Tras varios PIN equivocados, el servidor deja de aceptarlos desde ese equipo: 30 segundos la primera vez, y más si se insiste (hasta 15 minutos). Espera, o entra desde otro equipo.</p>
@@ -483,6 +495,7 @@
       <h2>Desinstalar</h2>
       <p>Ve a <i>Configuración → Aplicaciones → Monitores XR18 → Desinstalar</i>, o ejecuta <b>Desinstalar.cmd</b>. Quita el servicio, el cortafuegos y los accesos. La configuración y las escenas solo se borran si lo confirmas.</p>
       <p><b>En Mac</b>: en el menú de la app, desmarca <i>Arrancar al iniciar sesión</i> y pulsa <i>Salir</i>. Después, arrastra la app a la papelera. Los datos y las grabaciones quedan en <code>~/Library/Application Support/XR18Web</code>.</p>
+      <p><b>En Linux</b>: <code>sudo bash /opt/xr18web/desinstalar.sh</code>. La configuración y las escenas solo se borran si lo confirmas.</p>
     </section>
   </main>
 </div>
