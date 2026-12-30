@@ -262,3 +262,28 @@ button.primary:hover { background: color-mix(in srgb, var(--acc) 85%, #fff); }
 .unidad button { flex: 1; padding: 10px 12px; border-radius: 10px; font-weight: 700; white-space: nowrap; }
 .unidad button.si { background: var(--acc); color: var(--acc-ink); }
 @keyframes unidad { from { opacity: 0; transform: translateY(4px); } }
+
+/* ---------- Vista del músico: elegir, pedir permiso y «Mi mezcla» */
+.pick button b { font-weight: inherit; }
+.pick button small { display: block; margin-top: 3px; font-size: 13px; font-weight: 500; color: var(--muted); }
+.pick button.ocupada { opacity: .72; }
+#btnUndo { display: inline-grid; place-items: center; } #btnUndo[hidden] { display: none; } #btnUndo:disabled { opacity: .35; }
+.pedir { margin: auto; padding: 24px; max-width: 440px; display: grid; gap: 14px; text-align: center; }
+.pedir h2 { margin: 0; font-size: 26px; line-height: 1.2; } .pedir p { margin: 0 0 8px; color: var(--muted); line-height: 1.5; }
+.pedir button { min-height: 50px; font-size: 16px; font-weight: 700; border-radius: 14px; }
+button.pri { background: var(--acc); color: var(--acc-ink); } button.pri:disabled { opacity: .55; }
+.peticion { position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 55; width: min(440px, calc(100vw - 24px)); display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 16px; border-radius: 18px; background: var(--panel); border: 1px solid var(--acc); box-shadow: 0 20px 60px rgba(0,0,0,.55); }
+.peticion p { grid-column: 1 / -1; margin: 0; font-size: 17px; font-weight: 650; line-height: 1.35; } .peticion button { min-height: 46px; font-weight: 700; border-radius: 12px; }
+.toast { position: fixed; left: 50%; top: calc(64px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 24px); padding: 12px 16px; border-radius: 14px; background: #f1f2f4; color: #15161a; font-size: 15px; font-weight: 600; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+.toast[hidden] { display: none; } .toast button { background: none; color: #b34a12; font-weight: 800; padding: 6px 4px; }
+.mia { width: min(460px, calc(100vw - 20px)); max-height: calc(100dvh - 24px); overflow: auto; padding: 20px; border: 1px solid var(--line); border-radius: 22px; background: var(--panel); color: var(--text); }
+.mia::backdrop { background: rgba(0,0,0,.6); }
+.mia h2 { margin: 0 0 14px; font-size: 24px; outline: none; } .mia h3 { margin: 20px 0 8px; font-size: 15px; } .mia .note { margin: 8px 0 0; font-size: 14px; line-height: 1.45; color: var(--muted); }
+.glista { display: grid; gap: 8px; } .gfila { display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 14px; border-radius: 14px; background: var(--panel2); }
+.gfila div { flex: 1; min-width: 0; } .gfila b { display: block; font-size: 16px; overflow-wrap: anywhere; } .gfila small { color: var(--muted); font-size: 13px; }
+.gfila button { min-height: 42px; padding: 0 14px; font-weight: 700; border-radius: 11px; } .gfila .x { background: none; color: var(--muted); } .gfila .x[data-seguro] { background: var(--mute); color: #1b0506; }
+.gform { display: flex; gap: 8px; margin: 0; padding: 0; } .gform input { flex: 1; min-width: 0; min-height: 46px; padding: 0 14px; font: inherit; font-size: 16px; color: var(--text); background: var(--slot); border: 1px solid var(--line); border-radius: 12px; } .gform button { padding: 0 18px; font-weight: 700; border-radius: 12px; }
+.gpie { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; } .gpie button { min-height: 44px; padding: 0 14px; border-radius: 12px; } .gpie button:last-child { margin-left: auto; }
+.pick button.idioma::before { display: none; }
+.pick button.idioma { min-height: 0; padding: 10px 16px; justify-self: center; grid-column: 1 / -1; background: none; border: 0; box-shadow: none; color: var(--muted); font-size: 15px; font-weight: 500; }
+.ro[hidden] { display: none; }

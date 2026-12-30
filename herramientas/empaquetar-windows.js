@@ -96,6 +96,7 @@ async function main() {
   poner('Instalar.cmd', win('Instalar.cmd'));
   poner('Desinstalar.cmd', win('Desinstalar.cmd'));
   poner('LEEME.txt', win('LEEME.txt'));
+  poner('LICENCIA.txt', fs.readFileSync(path.join(RAIZ, 'LICENSE')));
   poner('instalador/instalar.ps1', win('instalar.ps1'));
   poner('instalador/desinstalar.ps1', win('desinstalar.ps1'));
   const app = upd.archivosActuales().filter((r) => !['simulador.js'].includes(r));

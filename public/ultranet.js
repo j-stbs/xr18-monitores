@@ -66,7 +66,19 @@
     return l;
   };
 
-  const U = { FUENTES, PUNTOS, POST, SALIDAS, dir, medidor, MEDIDOR_SALIDA, PREAJUSTE_INEARS, ENTRADAS, USB_FUENTES, PARES_USB, MAIN_FUENTES, RUTEO, direcciones };
+  // Ruteo para grabar por USB: canales 1-16 en USB 1-16 (según `modo`) y Main L/R, después del fader, en 17/18.
+  const GRABAR = { eq: { pos: 6, txt: 'Después de la EQ' }, crudo: { pos: 2, txt: 'Sin procesar' } };
+  const minus = (t) => t[0].toLowerCase() + t.slice(1); // «después de la EQ»
+  for (const g of Object.values(GRABAR)) g.min = minus(g.txt);
+  const rutaGrabar = (modo) => {
+    const l = [];
+    for (let k = 1; k <= 18; k++) l.push([RUTEO.usb.dir(k, 'src'), k <= 16 ? k - 1 : 19 + k], [RUTEO.usb.dir(k, 'pos'), k <= 16 ? GRABAR[modo].pos : POST]);
+    return l;
+  };
+  // Qué ruteo de grabar tiene puesto la consola ahora ('eq', 'crudo' o null).
+  const modoGrabar = (estado) => Object.keys(GRABAR).find((m) => rutaGrabar(m).every(([a, v]) => estado[a] === v)) || null;
+
+  const U = { FUENTES, PUNTOS, POST, SALIDAS, dir, medidor, MEDIDOR_SALIDA, PREAJUSTE_INEARS, ENTRADAS, USB_FUENTES, PARES_USB, MAIN_FUENTES, RUTEO, direcciones, GRABAR, rutaGrabar, modoGrabar };
   if (typeof module === 'object' && module.exports) module.exports = U;
   else raiz.XRUltranet = U;
 })(typeof window !== 'undefined' ? window : globalThis);

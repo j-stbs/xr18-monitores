@@ -125,9 +125,9 @@ try {
   if ($nueva) { Poner $cfg 'puertoWeb' 80 }  # sin ":8080" en la dirección
   $pin = [string]$cfg.pinTecnico
   if ($nueva -or $pin -eq '1234' -or [string]::IsNullOrWhiteSpace($pin)) {
-    if ($Desatendido) { $pin = [string](Get-Random -Minimum 1000 -Maximum 9999) }
+    if ($Desatendido) { $pin = [string](Get-Random -Minimum 100000 -Maximum 999999) }
     else {
-      do { $pin = Preguntar 'PIN del técnico (4 a 8 cifras)' '' } until ($pin -match '^\d{4,8}$' -and $pin -ne '1234')
+      do { $pin = Preguntar 'PIN del técnico (de 4 a 8 cifras; mejor 6 o más)' '' } until ($pin -match '^\d{4,8}$' -and $pin -ne '1234')
     }
   } else {
     $r = Preguntar "PIN del técnico (Enter para mantener el actual)" ''
@@ -147,15 +147,15 @@ try {
     $repo = Preguntar 'Repositorio de GitHub para avisar de versiones nuevas (usuario/repo, Enter para omitir)' ''
     if ($repo -match '^[\w.-]+/[\w.-]+$') { Poner $cfg 'github' $repo }
   }
-  # El repositorio es privado: para ver las versiones nuevas hace falta un token de GitHub de solo lectura.
+  # Solo un repositorio privado necesita un token de GitHub (de solo lectura) para ver las versiones nuevas.
+  # Con uno público no hace falta: Enter para omitirlo.
   if ($cfg.github -or $pkgRepo) {
     $hayToken = -not [string]::IsNullOrWhiteSpace([string]$cfg.githubToken)
-    $msg = if ($hayToken) { 'Token de GitHub para las actualizaciones (Enter para mantener el actual, "-" para quitarlo)' } else { 'Token de GitHub para las actualizaciones (solo lectura; Enter para omitir)' }
+    $msg = if ($hayToken) { 'Token de GitHub para las actualizaciones (Enter para mantener el actual, "-" para quitarlo)' } else { 'Token de GitHub, solo si el repositorio es privado (Enter para omitir)' }
     $tok = Preguntar $msg ''
     if ($tok -eq '-') { $cfg.PSObject.Properties.Remove('githubToken') }
     elseif ($tok -match '^(github_pat_|ghp_)[A-Za-z0-9_]+$') { Poner $cfg 'githubToken' $tok }
     elseif ($tok -ne '') { Aviso 'Eso no parece un token de GitHub (empieza por github_pat_): no se ha guardado.' }
-    if (-not $cfg.githubToken) { Aviso 'Sin token no se verán las versiones nuevas (el repositorio es privado). Se puede añadir volviendo a ejecutar el instalador.' }
   }
 
   $json = $cfg | ConvertTo-Json -Depth 10

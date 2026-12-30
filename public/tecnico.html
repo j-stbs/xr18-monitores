@@ -290,10 +290,88 @@
   .menu[hidden] { display: none; }
   #btnTools .sm-ic { display: none; }
   @media (max-width: 600px) { #btnTools .lg { display: none; } #btnTools .sm-ic { display: inline; } }
-  .menu { position: fixed; z-index: 30; display: grid; min-width: 240px; padding: 6px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 20px 50px rgba(0,0,0,.45); }
-  .menu button { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 14px; text-align: left; font-size: 15px; font-weight: 600; background: none; border-radius: 10px; }
+  #btnTools { position: relative; }
+  #btnTools.novedad::after { content: ""; position: absolute; top: 5px; right: 7px; width: 9px; height: 9px; border-radius: 50%; background: var(--acc); }
+  #btnTools.novedad.on::after { background: var(--acc-ink); }
+  .menu { position: fixed; z-index: 30; top: var(--top); right: var(--right); width: min(660px, calc(100vw - 16px)); max-height: calc(100dvh - var(--top) - 8px); overflow-y: auto; overscroll-behavior: contain;
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: start; padding: 10px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 20px 50px rgba(0,0,0,.45); }
+  .menu section { padding-bottom: 6px; }
+  .menu h3 { margin: 0; padding: 8px 12px 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .menu .its { display: grid; gap: 2px; }
+  .menu button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 8px 12px; text-align: left; background: none; border-radius: 10px; }
   .menu button:hover { background: var(--chip-h); }
-  .menu .cnt { min-width: 22px; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--acc) 18%, transparent); color: var(--acc); font-size: 12px; text-align: center; }
+  .menu button:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+  .menu .ico { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--chip); }
+  .menu .ico svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .menu .tx { flex: 1; min-width: 0; display: grid; gap: 1px; }
+  .menu .tx b { font-size: 15px; font-weight: 600; line-height: 1.2; }
+  .menu .tx small { font-size: 12.5px; font-weight: 400; line-height: 1.25; color: var(--muted); }
+  .menu .cnt { flex: none; min-width: 22px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--acc) 18%, transparent); color: var(--acc); font-size: 12px; font-weight: 600; text-align: center; }
+  /* Móvil: panel desde abajo, en dos columnas de botones, al alcance del pulgar */
+  @media (max-width: 640px) {
+    .menu { grid-template-columns: 1fr; gap: 0; top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 86dvh; padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); border-radius: 18px 18px 0 0; box-shadow: 0 0 0 100vmax rgba(0,0,0,.5); }
+    .menu .its { grid-template-columns: 1fr 1fr; gap: 6px; }
+    .menu button { min-height: 54px; padding: 8px; gap: 9px; background: var(--chip); position: relative; }
+    .menu .its button:last-child:nth-child(odd) { grid-column: 1 / -1; }
+    .menu .tx small { display: none; }
+    .menu .tx b { font-size: 14px; }
+    .menu .cnt { position: absolute; top: -5px; right: -3px; background: var(--acc); color: var(--acc-ink); padding: 1px 7px; }
+  }
+  @media (max-height: 560px) and (min-width: 641px) { .menu .tx small { display: none; } .menu button { min-height: 44px; padding: 4px 10px; } }
+  /* Grabar por USB, paso a paso */
+  #recDlg { max-width: min(760px, 98vw); max-height: 94dvh; }
+  .rec h2:focus { outline: none; }
+  .rec button:disabled { opacity: .5; cursor: default; }
+  .rec h3.otro { margin: 8px 0 0; font-size: 15px; }
+  .rec .warn { margin: 0; }
+  .rapido { display: flex; align-items: center; gap: 16px; padding: 14px; border-radius: 14px; background: var(--panel2); }
+  .rapido.grabando { background: color-mix(in srgb, var(--mute) 15%, var(--panel)); }
+  .brec { flex: none; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 22px 0 18px; border-radius: 999px; background: #d92d30; color: #fff; font-size: 16px; font-weight: 700; }
+  .brec:hover { background: #e54346; }
+  .brec[hidden] { display: none; }
+  .brec i { width: 14px; height: 14px; border-radius: 50%; background: currentColor; }
+  .rapido.grabando .brec { background: var(--text); color: var(--bg); } .rapido.grabando .brec i { border-radius: 3px; background: #d92d30; }
+  .rtx { display: grid; gap: 2px; min-width: 0; }
+  .rtx b { font-size: 16px; } .rtx small, .rechecho small { font-size: 13.5px; line-height: 1.4; color: var(--muted); }
+  .rapido.grabando .rtx b { font-size: 26px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .rechecho { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line); }
+  .rechecho[hidden] { display: none; }
+  .rechecho > div { display: grid; gap: 2px; min-width: 0; } .rechecho small { overflow-wrap: anywhere; } .rechecho button { flex: none; min-height: 40px; padding: 8px 14px; }
+  #btnRec { display: inline-flex; align-items: center; gap: 7px; background: #d92d30; color: #fff; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #btnRec[hidden] { display: none; }
+  @media (max-width: 600px) { /* grabando, que la cabecera no pase a otra fila */
+    header:has(#btnRec:not([hidden])) { column-gap: 6px; }
+    header:has(#btnRec:not([hidden])) button { padding: 7px 9px; }
+    #btnRec:not([hidden]) ~ #btnFs { display: none; }
+  }
+  #btnRec i { width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
+  /* Pasos plegables */
+  .pasos { display: grid; gap: 6px; }
+  .paso { border-radius: 12px; background: var(--panel2); }
+  .paso summary { display: flex; align-items: center; gap: 12px; min-height: 50px; padding: 8px 14px; border-radius: 12px; cursor: pointer; font-size: 15px; font-weight: 600; list-style: none; }
+  .paso summary::-webkit-details-marker { display: none; }
+  .paso summary::after { content: ""; flex: none; width: 8px; height: 8px; margin: -4px 3px 0 0; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .15s; }
+  .paso[open] summary::after { transform: rotate(225deg); margin-top: 4px; }
+  .paso summary:hover { background: var(--chip); } .paso summary:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+  .paso .num { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--chip-h); font-style: normal; font-size: 14px; font-weight: 700; }
+  .paso.hecho .num { font-size: 0; background: var(--ok); color: #06210f; } .paso.hecho .num::after { content: "✓"; font-size: 14px; }
+  .paso .res { margin-left: auto; font-size: 13px; font-weight: 400; color: var(--muted); text-align: right; }
+  .paso .cont { display: grid; gap: 10px; justify-items: start; padding: 2px 14px 14px 52px; }
+  .pasos .note { margin: 0; font-size: 14px; line-height: 1.45; }
+  .opciones { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; }
+  .opcion { display: grid; gap: 3px; align-content: start; padding: 11px 13px; text-align: left; border-radius: 12px; background: var(--panel2); box-shadow: inset 0 0 0 1px var(--line); }
+  .opcion small { font-size: 13px; font-weight: 400; line-height: 1.35; color: var(--muted); }
+  .opcion:disabled { opacity: .6; }
+  .opcion.sel { box-shadow: inset 0 0 0 2px var(--acc); }
+  .recniv { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 16px; width: 100%; }
+  .recniv .c { display: grid; grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: center; font-size: 13px; }
+  .recniv .c b { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+  .recniv .c span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .recniv .unbar { position: relative; height: 8px; border-radius: 4px; overflow: hidden; background: linear-gradient(90deg, #2fbf71 0 70%, #e7c43a 70% 88%, #ef4b4b 88%); }
+  .recniv .unbar i { position: absolute; top: 0; right: 0; bottom: 0; width: 100%; background: var(--slot); }
+  .como { display: grid; gap: 8px; }
+  .como .sub { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 14px; line-height: 1.45; }
+  @media (max-width: 640px) { .paso .cont { padding-left: 14px; } .rapido { flex-wrap: wrap; } .rtx { flex: 1 1 190px; } .recniv { grid-template-columns: 1fr 1fr; } .recniv .c { grid-template-columns: 18px minmax(0, 1fr) 44px; gap: 6px; } .opciones { grid-template-columns: 1fr; } }
 
   /* Grupos de mute (barra de páginas) */
   .mgbar { display: flex; align-items: center; gap: 4px; flex: none; padding-left: 6px; border-left: 1px solid var(--line); }
@@ -335,6 +413,8 @@
   .dev .ic { font-size: 20px; text-align: center; }
   .dev b { display: block; font-size: 15px; }
   .dev small { color: var(--muted); font-size: 12px; }
+  .devbt { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; } .devbt select { max-width: 190px; min-height: 34px; font-size: 13px; }
+  .devlock { display: flex; align-items: flex-start; gap: 12px; padding: 12px; border-radius: 12px; background: var(--panel2); cursor: pointer; } .devlock input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--acc); flex: none; } .devlock small { display: block; margin-top: 2px; color: var(--muted); font-size: 13px; line-height: 1.4; }
 
   /* Asistente de ganancia */
   #gainDlg { max-width: min(900px, 98vw); }
@@ -473,7 +553,8 @@
   <h1 id="title">Técnico<small id="subtitle">Conectando…</small></h1>
   <select id="layer" title="Capa: qué controlan los faders" hidden></select>
   <button id="btnFbd" hidden title="Detector de acoples en las salidas">Acoples</button>
-  <button id="btnTools" hidden title="Mensajes, dispositivos, ganancia, historial, escenas y grupos"><span class="lg">Herramientas</span><span class="sm-ic">☰</span> ▾</button>
+  <button id="btnRec" hidden title="Grabación por USB en marcha: tócalo para verla o detenerla"><i></i><span></span></button>
+  <button id="btnTools" hidden aria-expanded="false" aria-controls="toolsMenu" title="Mensajes, historial, efectos, escenas, ruteo, grabar y más"><span class="lg">Herramientas</span><span class="sm-ic">☰</span> ▾</button>
   <button id="btnGroups" hidden></button>
   <button id="btnEsc" hidden></button>
   <button id="btnCompact" title="Vista compacta">Compacta</button>
@@ -493,8 +574,10 @@
 <dialog id="gainDlg" class="wide"></dialog>
 <dialog id="histDlg"></dialog>
 <dialog id="unDlg" class="wide"></dialog>
-<div id="toolsMenu" class="menu" hidden></div>
+<dialog id="recDlg"></dialog>
+<div id="toolsMenu" class="menu" aria-label="Herramientas" hidden></div>
 
+<script src="idioma.js"></script>
 <script src="comun.js"></script>
 <script src="aviso-version.js"></script>
 <script src="ultranet.js"></script>

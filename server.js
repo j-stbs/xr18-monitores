@@ -14,6 +14,7 @@ const usb = require('./usb');
 const FB = require('./acoples');
 const upd = require('./actualizar');
 const UN = require('./public/ultranet.js'); // ruteo Ultranet (salidas P16 / DN4816-O)
+const SEG = require('./seguridad'); // PIN, orígenes y cabeceras
 const FX = require('./public/efectos.js');   // tipos de efecto y sus parámetros
 
 // Últimas líneas del registro, para la vista del servidor (/servidor).
@@ -32,8 +33,11 @@ if (process.send) process.on('disconnect', () => process.exit(0));
 
 const CONFIG = process.env.XR_CONFIG || path.join(__dirname, 'config.json');
 if (!fs.existsSync(CONFIG)) {
-  fs.copyFileSync(path.join(__dirname, 'config.ejemplo.json'), CONFIG);
-  console.log(`Creado ${CONFIG} con los valores de ejemplo (PIN 1234: cámbialo).`);
+  // Primera vez: cada instalación nace con su propio PIN, nunca con uno conocido.
+  const ej = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.ejemplo.json'), 'utf8'));
+  ej.pinTecnico = SEG.pinNuevo();
+  fs.writeFileSync(CONFIG, JSON.stringify(ej, null, 2) + '\n', { mode: 0o600 });
+  console.log(`Creado ${CONFIG}. PIN del técnico: ${ej.pinTecnico} (puedes cambiarlo en ese archivo).`);
 }
 const config = JSON.parse(fs.readFileSync(CONFIG, 'utf8').replace(/^﻿/, ''));
 // Mezclas válidas (1-6), sin repetidas y en orden.
@@ -88,6 +92,10 @@ try { datos = { ...datos, ...JSON.parse(fs.readFileSync(DATOS, 'utf8')) }; } cat
 }
 datos.eqSlots ||= {};  // canal -> { activo, nombres, slots }: EQ 1 / EQ 2 por canal
 datos.muteNombres ||= ['', '', '', '']; // nombres de los 4 grupos de mute (la consola no los guarda)
+datos.secreto ||= crypto.randomBytes(24).toString('hex'); // firma la clave de escucha del técnico
+if (typeof datos.bloqueo !== 'boolean') datos.bloqueo = true; // cada móvil, solo su mezcla
+datos.asignadas ||= {};  // huella del dispositivo -> { mix, equipo, visto }
+datos.misMezclas ||= {}; // mezcla -> [{ id, nombre, fecha, valores }]: las que guarda el músico
 datos.muescas ||= {};  // destino ('/lr', '/bus/N', '/ch/NN') -> bandas puestas por el detector de acoples
 // Qué ve cada músico: mezclas que se ofrecen y, por mezcla, las tiras ocultas. Lo edita el técnico;
 // config.json («mezclas», «canalesOcultos») solo da los valores de partida la primera vez.
@@ -117,7 +125,7 @@ function guardarDatos() {
     guardando = false;
     if (guardarOtraVez) { guardarOtraVez = false; guardarDatos(); }
   };
-  fs.writeFile(tmp, JSON.stringify(datos, null, 2), (e) => (e ? fin(e) : fs.rename(tmp, DATOS, fin)));
+  fs.writeFile(tmp, JSON.stringify(datos, null, 2), { mode: 0o600 }, (e) => (e ? fin(e) : fs.rename(tmp, DATOS, fin)));
 }
 
 // ---- Permisos
@@ -489,7 +497,12 @@ function flush() {
 
 function broadcast(event, data, onlyTech = false) {
   const line = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-  for (const c of clients) if (!onlyTech || c.tecnico) c.res.write(line);
+  for (const c of clients) if (!onlyTech || c.tecnico) escribirA(c, line);
+}
+// Un cliente que no lee (móvil dormido, conexión colgada) no puede llenar la memoria: se corta y ya se reconectará.
+function escribirA(c, line) {
+  if (c.res.writableLength > 2_000_000) { c.res.destroy(); return; }
+  c.res.write(line);
 }
 
 // Medidores a ~12 fps; RTA solo a quien está en modo técnico.
@@ -605,7 +618,7 @@ function estadoServidor() {
   };
 }
 
-setInterval(() => { for (const c of clients) c.res.write(': ping\n\n'); }, 15000);
+setInterval(() => { for (const c of clients) escribirA(c, ': ping\n\n'); }, 15000);
 
 // ---------------------------------------------------------------- Analizador (espectro, resonancias, asistente)
 
@@ -968,16 +981,24 @@ function cambiarEq(ch, slot) {
 
 // ---------------------------------------------------------------- HTTP
 
-function pinOk(req) {
-  const p = String(req.headers['x-pin'] || '');
-  if (!PIN || p.length !== PIN.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(p), Buffer.from(PIN));
+const pines = SEG.crearPin(PIN);
+const ipDe = (req) => (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+const pinOk = (req) => pines.comprobar(ipDe(req), req.headers['x-pin']);
+// EventSource no admite cabeceras: tras entrar con el PIN, el técnico recibe esta clave para su escucha.
+const claveEscucha = () => crypto.createHmac('sha256', datos.secreto).update('escucha|' + PIN).digest('hex').slice(0, 40);
+function escuchaOk(k) {
+  const a = Buffer.from(String(k || '')), b = Buffer.from(claveEscucha());
+  return !!PIN && a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 function readJson(req, cb, max = 20000) {
   let body = '';
   req.on('data', (c) => { body += c; if (body.length > max) req.destroy(); });
-  req.on('end', () => { try { cb(JSON.parse(body)); } catch { cb(null); } });
+  req.on('end', () => {
+    let b = null;
+    try { b = JSON.parse(body); } catch { /* cb(null): petición no válida */ }
+    Promise.resolve().then(() => cb(b)).catch((e) => { console.error(`Error en ${req.url}: ${e.message}`); req.respuesta?.headersSent || req.respuesta?.writeHead(500).end(); });
+  });
 }
 
 function writeOsc(addr, value) {
@@ -1004,7 +1025,7 @@ function equipoDe(ua = '') {
 }
 const clientePorCid = (cid) => [...clients].find((c) => c.cid === String(cid || '')) || null;
 function listaDispositivos() {
-  return [...clients].map((c) => ({ cid: c.cid, ip: c.ip, equipo: c.equipo, tecnico: c.tecnico, mix: c.mix, desde: c.desde }))
+  return [...clients].filter((c) => !c.pendiente).map((c) => ({ cid: c.cid, h: c.h, ip: c.ip, equipo: c.equipo, tecnico: c.tecnico, mix: c.mix, desde: c.desde }))
     .sort((a, b) => (a.tecnico - b.tecnico) || (a.mix - b.mix) || (a.desde - b.desde));
 }
 let avisoDisp = null;
@@ -1012,7 +1033,7 @@ const avisarDispositivos = () => { clearTimeout(avisoDisp); avisoDisp = setTimeo
 
 // ---------------------------------------------------------------- Mensajes del técnico a los músicos
 let ultimoMensaje = null; // { id, texto, a, t, destinos: Set(cid), vistos: Set(cid) }
-const paraCliente = (m, c) => !c.tecnico && (m.a === 'todos' || m.a === 'mix:' + c.mix || m.a === 'cid:' + c.cid);
+const paraCliente = (m, c) => !c.tecnico && !c.pendiente && (m.a === 'todos' || m.a === 'mix:' + c.mix || m.a === 'cid:' + c.cid);
 const mensajePublico = (m) => ({ id: m.id, texto: m.texto, t: m.t });
 const estadoMensaje = () => ultimoMensaje && {
   id: ultimoMensaje.id, texto: ultimoMensaje.texto, a: ultimoMensaje.a, t: ultimoMensaje.t,
@@ -1056,6 +1077,116 @@ function registrarEvento(texto, c = null) {
 }
 let avisoHist = null;
 const avisarHistorial = () => { clearTimeout(avisoHist); avisoHist = setTimeout(() => broadcast('historial', historial.slice(0, 150), true), 300); };
+
+// ---------------------------------------------------------------- Cada móvil, solo su mezcla
+// Cada navegador tiene una clave al azar; aquí solo se guarda su huella. La primera mezcla libre que elige queda
+// asignada a ese dispositivo y el servidor rechaza sus cambios en las demás. Para entrar en una mezcla con dueño
+// hace falta que lo acepte quien la tiene o el técnico. Una mezcla que nadie usa en 12 h vuelve a estar libre.
+const CADUCA = 12 * 3600e3;
+const huella = (k) => (/^[a-z0-9]{20,64}$/.test(String(k || '')) ? crypto.createHash('sha256').update(String(k)).digest('hex').slice(0, 16) : '');
+const enLinea = (h) => [...clients].some((c) => c.h === h && !c.tecnico);
+const mixDe = (h) => (datos.asignadas[h] ? busVista(datos.asignadas[h].mix) : 0);
+const duenos = (mix, menos = '') => Object.entries(datos.asignadas)
+  .filter(([h, a]) => h !== menos && busVista(a.mix) === busVista(mix) && (enLinea(h) || Date.now() - a.visto < CADUCA)).map(([h]) => h);
+const puedeEnMezcla = (h, mix) => !datos.bloqueo || (!!h && mixDe(h) === busVista(mix));
+const enviarA = (h, ev, d) => { for (const c of clients) if (c.h === h && !c.tecnico && !c.pendiente) escribirA(c, `event: ${ev}\ndata: ${JSON.stringify(d)}\n\n`); };
+const miEstado = (h) => ({ bloqueo: datos.bloqueo, mia: mixDe(h), ocupadas: datos.bloqueo ? datos.vista.mezclas.filter((m) => duenos(m, h).length) : [] });
+const listaAsignadas = () => ({ activo: datos.bloqueo, lista: Object.entries(datos.asignadas).map(([h, a]) => ({ h, mix: busVista(a.mix), equipo: a.equipo, visto: a.visto, enLinea: enLinea(h) })), peticiones: [...peticiones.values()].map(({ id, mix, equipo }) => ({ id, mix, equipo })) });
+function avisarMezclas() {
+  for (const c of clients) if (!c.tecnico && !c.pendiente) { if (datos.bloqueo) c.mix = mixDe(c.h); escribirA(c, `event: mimezcla\ndata: ${JSON.stringify(miEstado(c.h))}\n\n`); }
+  broadcast('asignadas', listaAsignadas(), true);
+  avisarDispositivos();
+}
+function asignar(h, mix, equipo) {
+  if (!mix) delete datos.asignadas[h];
+  else {
+    // Quien la tuvo y ya no viene (más de 12 h) deja de ser dueño cuando otro la ocupa.
+    const vivos = new Set(duenos(mix));
+    for (const [k, a] of Object.entries(datos.asignadas)) if (k !== h && busVista(a.mix) === busVista(mix) && !vivos.has(k)) delete datos.asignadas[k];
+    datos.asignadas[h] = { mix, equipo: equipo || datos.asignadas[h]?.equipo || '', visto: Date.now() };
+    const todas = Object.entries(datos.asignadas); // que no crezca sin fin
+    if (todas.length > 60) for (const [k] of todas.filter(([k]) => !enLinea(k)).sort((a, b) => a[1].visto - b[1].visto).slice(0, todas.length - 60)) delete datos.asignadas[k];
+  }
+  guardarDatos();
+  avisarMezclas();
+}
+// Peticiones para entrar en una mezcla con dueño: caducan a los 90 s.
+const peticiones = new Map(); // id -> { id, h, mix, equipo }
+function pedirMezcla(h, mix, equipo) {
+  for (const p of peticiones.values()) if (p.h === h) cerrarPeticion(p, null);
+  if (peticiones.size >= 20) return false;
+  const p = { id: crypto.randomUUID().slice(0, 8), h, mix: busVista(mix), equipo };
+  peticiones.set(p.id, p);
+  p.timer = setTimeout(() => cerrarPeticion(p, null), 90000);
+  for (const d of duenos(mix, h)) enviarA(d, 'peticion', { id: p.id, mix: p.mix, equipo });
+  broadcast('asignadas', listaAsignadas(), true);
+  return true;
+}
+function cerrarPeticion(p, si) {
+  clearTimeout(p.timer);
+  peticiones.delete(p.id);
+  for (const d of duenos(p.mix, p.h)) enviarA(d, 'peticionfin', { id: p.id });
+  if (si) { asignar(p.h, p.mix, p.equipo); registrarEvento(`Mezcla ${p.mix}: se aceptó otro dispositivo (${p.equipo}).`); }
+  else broadcast('asignadas', listaAsignadas(), true);
+  enviarA(p.h, 'respuesta', { mix: p.mix, si: !!si, caducada: si === null });
+}
+setInterval(() => { // «visto»: mientras esté conectado, la mezcla sigue siendo suya
+  let hay = false;
+  for (const c of clients) if (!c.tecnico && datos.asignadas[c.h]) { datos.asignadas[c.h].visto = Date.now(); hay = true; }
+  if (hay) guardarDatos();
+}, 10 * 60e3);
+
+// ---- «Mi mezcla»: guardar, recuperar y deshacer. El volumen general no se guarda ni se recupera, para que
+// cargar una mezcla nunca suba de golpe todo lo que se oye en los in-ears.
+const pilas = {}; // mezcla -> [{ t, addr?, antes: { dirección: valor } }]
+function apilar(mix, addr, antes, texto = '') {
+  const p = (pilas[busVista(mix)] ||= []), u = p[p.length - 1], n = Date.now();
+  if (typeof addr === 'string') {
+    if (antes === undefined) return;
+    if (u && u.addr === addr && n - u.t < 1500) { u.t = n; return; } // el mismo arrastre
+    p.push({ t: n, addr, antes: { [addr]: antes } });
+  } else p.push({ t: n, texto, antes: addr });
+  if (p.length > 40) p.shift();
+}
+const mezclaDeAddr = (a) => Number((a.match(/\/mix\/0([1-6])\/(?:level|pan)$/) || a.match(MASTER_RE) || [])[1]) || 0;
+function dirsMezcla(mix) {
+  const b = busVista(mix), par = ESTEREO && b % 2 && state[`/config/buslink/${b}-${b + 1}`] === 1, l = [];
+  for (const s of STRIPS) { l.push(sendAddr(s, b)); if (par) l.push(`${s.base}/mix/${pad2(b)}/pan`); }
+  return l;
+}
+const GUARDADAS_MAX = 8;
+function miMezcla(mix, b) {
+  const m = busVista(mix), lista = (datos.misMezclas[m] ||= []);
+  let cambios = 0;
+  const poner = (valores) => { const antes = {}; for (const [a, v] of Object.entries(valores)) if (musicianCanWrite(a) && Number.isFinite(v) && state[a] !== undefined && state[a] !== v) { antes[a] = state[a]; writeOsc(a, v); } return antes; };
+  if (b.accion === 'guardar') {
+    const nombre = String(b.nombre || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 24);
+    if (!nombre) return { estado: 400, error: 'Ponle un nombre.' };
+    const valores = Object.fromEntries(dirsMezcla(m).filter((a) => state[a] !== undefined).map((a) => [a, state[a]]));
+    if (!connected || !Object.keys(valores).length) return { estado: 409, error: 'La consola no está conectada.' };
+    const i = lista.findIndex((x) => x.nombre.toLowerCase() === nombre.toLowerCase());
+    const nueva = { id: crypto.randomUUID().slice(0, 8), nombre, fecha: Date.now(), valores };
+    if (i >= 0) lista[i] = nueva;
+    else { if (lista.length >= GUARDADAS_MAX) return { estado: 409, error: `Caben ${GUARDADAS_MAX} mezclas guardadas. Borra una para guardar otra.` }; lista.push(nueva); }
+    guardarDatos();
+  } else if (b.accion === 'cargar') {
+    const g = lista.find((x) => x.id === b.id);
+    if (!g) return { estado: 404, error: 'Esa mezcla ya no existe.' };
+    if (!connected) return { estado: 409, error: 'La consola no está conectada.' };
+    const antes = poner(g.valores);
+    cambios = Object.keys(antes).length;
+    if (cambios) apilar(m, antes, null, g.nombre);
+    registrarEvento(`Mezcla ${m}: el músico cargó «${g.nombre}» (${Object.keys(antes).length} cambios).`);
+  } else if (b.accion === 'borrar') {
+    datos.misMezclas[m] = lista.filter((x) => x.id !== b.id);
+    guardarDatos();
+  } else if (b.accion === 'deshacer') {
+    const u = pilas[m]?.pop();
+    if (!u) return { estado: 409, error: 'No hay nada que deshacer.' };
+    poner(u.antes);
+  } else if (b.accion !== 'lista') return { estado: 400, error: 'Petición no válida.' };
+  return { estado: 200, guardadas: datos.misMezclas[m].map(({ id, nombre, fecha }) => ({ id, nombre, fecha })), deshacer: pilas[m]?.length || 0, cambios };
+}
 
 // ---------------------------------------------------------------- Escenas
 // Una escena es una foto de todos los parámetros que la app lee de la consola (+ grupos y EQ 1/EQ 2 de la app).
@@ -1123,7 +1254,7 @@ function guardarEscena(e) {
   const id = `${stamp}-${slug(e.nombre)}`;
   let final = id;
   for (let i = 2; fs.existsSync(path.join(ESCENAS, final + '.json')); i++) final = `${id}-${i}`;
-  fs.writeFileSync(path.join(ESCENAS, final + '.json'), JSON.stringify(e, null, 1));
+  fs.writeFileSync(path.join(ESCENAS, final + '.json'), JSON.stringify(e, null, 1), { mode: 0o600 });
   return final;
 }
 // Copias automáticas «Antes de cargar…»: se guardan con auto: true y se conservan solo las COPIAS_MAX más
@@ -1189,7 +1320,7 @@ async function releer(addrs, max = 6000) {
   return new Set(ok);
 }
 let cargaEnCurso = Promise.resolve();
-async function comprobarCarga(nombre, cambios) {
+async function comprobarCarga(nombre, cambios, titulo = `Escena «${nombre}»`, hecho = 'comprobada') {
   const t0 = Date.now();
   let pendientes = cambios, reenviados = 0;
   for (let ronda = 1; ronda <= 3; ronda++) {
@@ -1200,10 +1331,11 @@ async function comprobarCarga(nombre, cambios) {
     reenviados += pendientes.length;
     for (const [a, v] of pendientes) writeOsc(a, v);
   }
-  const txt = `Escena «${nombre}» comprobada en la consola: ${cambios.length - pendientes.length} de ${cambios.length} parámetros correctos` +
+  const txt = `${titulo} ${hecho} en la consola: ${cambios.length - pendientes.length} de ${cambios.length} parámetros correctos` +
     `${reenviados ? ` (${reenviados} reenviados)` : ''} en ${((Date.now() - t0) / 1000).toFixed(1)} s.`;
   console.log(txt + (pendientes.length ? ` No se confirmaron: ${pendientes.slice(0, 5).map(([a]) => a).join(', ')}${pendientes.length > 5 ? '…' : ''}` : ''));
-  if (pendientes.length) registrarEvento(`Escena «${nombre}»: ${pendientes.length} parámetros no se pudieron confirmar en la consola.`);
+  if (pendientes.length) registrarEvento(`${titulo}: ${pendientes.length} parámetros no se pudieron confirmar en la consola.`);
+  return pendientes.length;
 }
 
 function cargarEscena(e, partes) {
@@ -1236,29 +1368,130 @@ function cargarEscena(e, partes) {
 }
 
 const PUBLIC = path.join(__dirname, 'public');
+// ---------------------------------------------------------------- Grabar por USB
+async function ruteoUsb(accion, modo) {
+  if (!connected) return { estado: 409, error: 'La consola no está conectada.' };
+  let cambios, titulo;
+  if (accion === 'preparar' && Object.hasOwn(UN.GRABAR, modo)) {
+    cambios = UN.rutaGrabar(modo);
+    if (cambios.some(([a]) => state[a] === undefined)) return { estado: 409, error: 'La consola aún no ha dicho qué ruteo USB tiene. Espera unos segundos y prueba otra vez.' };
+    // El ruteo de ahora es el que hay que devolver, salvo que ya sea uno de los de grabar o que el cambio quedara a medias.
+    const seguir = datos.usbAntes && (UN.modoGrabar(state) || !datos.usbAntes.completo);
+    if (!seguir && !UN.modoGrabar(state)) datos.usbAntes = { fecha: Date.now(), completo: false, valores: Object.fromEntries(cambios.map(([a]) => [a, state[a]])) };
+    titulo = `Ruteo para grabar por USB (${UN.GRABAR[modo].min})`;
+  } else if (accion === 'restaurar' && datos.usbAntes) {
+    cambios = Object.entries(datos.usbAntes.valores);
+    titulo = 'Ruteo USB de antes de grabar';
+  } else return { estado: 400, error: accion === 'restaurar' ? 'No hay ningún ruteo guardado que devolver.' : 'Petición no válida.' };
+  guardarDatos();
+  for (const [a, v] of cambios) writeOsc(a, v);
+  registrarEvento(`${titulo}: puesto en la consola.`);
+  const tarea = cargaEnCurso.then(() => comprobarCarga('', cambios, titulo, 'comprobado'));
+  cargaEnCurso = tarea.catch((err) => console.error('Ruteo USB:', err.message));
+  const mal = await tarea.catch(() => cambios.length);
+  if (!mal) { if (accion === 'restaurar') delete datos.usbAntes; else if (datos.usbAntes) datos.usbAntes.completo = true; guardarDatos(); }
+  broadcast('vista', { usbAntes: datos.usbAntes?.fecha || null });
+  return mal ? { estado: 502, error: `La consola no confirmó ${mal} de ${cambios.length} valores. Prueba otra vez.` } : { estado: 200 };
+}
+
+// Botón «Grabar» (solo si el servidor está en un Mac): prepara la consola, graba, devuelve el ruteo y quita los chasquidos.
+const GRABA_AQUI = process.platform === 'darwin';
+let grab = { fase: 'nada', aqui: GRABA_AQUI, error: '', ultimo: null }, grabProc = null; // fase: nada, preparando, grabando, cerrando, reparando
+function avisarGrab(cambio) { grab = { ...grab, ...cambio }; broadcast('grabacion', grab, true); }
+async function grabarAqui(modo) {
+  let volver = null; // qué ruteo USB hay que dejar al terminar
+  const errores = [];
+  const devolver = async () => {
+    if (!volver) return;
+    const v = await ruteoUsb(...volver).catch((e) => ({ error: e.message }));
+    volver = null;
+    if (v.error) errores.push('No se pudo devolver el ruteo USB: ' + v.error);
+  };
+  avisarGrab({ fase: 'preparando', error: '', t: 0, cortes: 0, horas: null, permiso: false });
+  try {
+    const G = require('./grabador');
+    const bin = await G.compilar();
+    // Si el técnico ya la había preparado a mano, se deja en su modo; si no (o si lo dejó así una grabación interrumpida), vuelve a lo de antes.
+    const previo = UN.modoGrabar(state);
+    if (previo !== modo || !connected) {
+      const r = await ruteoUsb('preparar', modo);
+      if (!previo && datos.usbAntes) { datos.usbAntes.boton = true; guardarDatos(); }
+      else if (previo) volver = ['preparar', previo];
+      if (datos.usbAntes?.boton) volver = ['restaurar'];
+      if (r.error) throw new Error(r.error);
+    } else if (datos.usbAntes?.boton) volver = ['restaurar'];
+    const nombres = {};
+    for (let c = 1; c <= 16; c++) nombres[c] = state[`/ch/${pad2(c)}/config/name`] || '';
+    grabProc = G.empezar({
+      bin, nombres, canales: Array.from({ length: 18 }, (_, i) => i + 1), punto: `${UN.GRABAR[modo].min} (Main: después del fader)`,
+      alPermiso: () => avisarGrab({ permiso: true }),
+      alInicio: () => { avisarGrab({ fase: 'grabando', permiso: false }); registrarEvento('Grabación por USB: empieza.'); console.log('Grabando por USB en ' + grabProc.dir); },
+      alDato: (d) => { if (grab.fase === 'grabando') avisarGrab({ t: d.t, cortes: d.cortes, horas: Math.floor(d.horas / 2), /* la copia sin chasquidos ocupa lo mismo */ mudo: d.pico.every((v) => v === 0) ? (grab.mudo || 0) + 1 : 0 }); },
+    });
+    const r = await grabProc.fin;
+    if (r.error) errores.push(r.error + '.' + (r.consejo ? ' ' + r.consejo : ''));
+    await devolver();
+    if (r.segundos) {
+      registrarEvento(`Grabación por USB: ${Math.round(r.segundos)} s guardados.`);
+      let dir = r.dir, reparada = false;
+      if (r.reparables) {
+        avisarGrab({ fase: 'reparando' });
+        await G.reparar(r.dir).then((d) => { dir = d; reparada = true; }, (e) => errores.push(e.message + '.'));
+      }
+      avisarGrab({ ultimo: { dir, nombre: path.basename(dir), segundos: r.segundos, cortes: r.cortes, reparada, saturadas: r.saturadas, sinSenal: r.sinSenal.length } });
+      console.log(`Grabación por USB guardada en ${dir}`);
+    }
+  } catch (e) {
+    errores.push(e.message);
+    await devolver();
+  }
+  if (errores.length) console.error('Grabación por USB: ' + errores.join(' '));
+  grabProc = null;
+  avisarGrab({ fase: 'nada', error: errores.join(' ') });
+}
+
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
+const HOSTS = (Array.isArray(config.hostsPermitidos) ? config.hostsPermitidos : []).map((h) => String(h).toLowerCase());
+const CLIENTES_MAX = 120;
 const server = http.createServer((req, res) => {
+  req.respuesta = res;
+  try { atender(req, res); } catch (e) { // una petición mal formada no puede tumbar el servidor
+    if (!(e instanceof URIError) && e.code !== 'ERR_INVALID_URL') console.error(`Error en ${req.url}: ${e.stack || e.message}`);
+    if (!res.headersSent) res.writeHead(400);
+    res.end();
+  }
+});
+process.on('unhandledRejection', (e) => console.error('Error sin tratar:', e?.stack || e));
+function atender(req, res) {
+  for (const [k, v] of Object.entries(SEG.CABECERAS)) res.setHeader(k, v);
+  if (!SEG.hostPermitido(req.headers.host, HOSTS)) { res.writeHead(421).end('Dirección no permitida. Si usas un nombre propio, añádelo a "hostsPermitidos" en config.json.'); return; }
+  if (!['GET', 'HEAD', 'POST'].includes(req.method)) { res.writeHead(405).end(); return; }
+  if (req.method === 'POST' && !SEG.ordenPropia(req)) { res.writeHead(415).end(); return; }
   const url = new URL(req.url, 'http://x');
 
   if (url.pathname === '/api/events') {
+    if (clients.size >= CLIENTES_MAX) { res.writeHead(503).end(); return; }
+    const quiereTec = url.searchParams.get('tecnico') === '1', esTec = quiereTec && escuchaOk(url.searchParams.get('k'));
+    const h = huella(url.searchParams.get('d'));
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
     res.write(`event: init\ndata: ${JSON.stringify({
       config: {
-        mezclas: datos.vista.mezclas, ocultos: datos.vista.ocultos,
+        mezclas: datos.vista.mezclas, ocultos: datos.vista.ocultos, usbAntes: datos.usbAntes?.fecha || null,
         permitirVolumenGeneral: config.permitirVolumenGeneral !== false, estereo: ESTEREO, tecnico: !!PIN,
       },
       strips: STRIPS, meterMap: { bus: BUSES.map(BUS_METER), fxsend: FXS.map(FXSEND_METER), lr: LR_METER },
-      grupos: datos.grupos, eqSlots: datos.eqSlots, acoples: estadoFbd(), muteNombres: datos.muteNombres, state, ...statusPayload(),
+      grupos: datos.grupos, eqSlots: datos.eqSlots, acoples: estadoFbd(), ...(esTec ? { grabacion: grab, asignadas: listaAsignadas() } : miEstado(h)), esTecnico: esTec, muteNombres: datos.muteNombres, state, ...statusPayload(),
       version: upd.VERSION,
     })}\n\n`);
     const who = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
     const cid = String(url.searchParams.get('cid') || '').replace(/[^a-z0-9]/gi, '').slice(0, 24) || crypto.randomUUID().slice(0, 8);
     const client = {
-      res, cid, ip: who, tecnico: url.searchParams.get('tecnico') === '1',
-      mix: Number(url.searchParams.get('mix')) || 0, equipo: equipoDe(req.headers['user-agent']), desde: Date.now(),
+      res, cid, h, ip: who, tecnico: esTec, pendiente: quiereTec && !esTec, // pendiente: página del técnico sin PIN todavía
+      mix: datos.bloqueo ? mixDe(h) : Number(url.searchParams.get('mix')) || 0, equipo: equipoDe(req.headers['user-agent']), desde: Date.now(),
     };
     clients.add(client);
+    if (!client.tecnico && datos.asignadas[h]) datos.asignadas[h].visto = Date.now();
     if (client.tecnico) {
       res.write(`event: dispositivos\ndata: ${JSON.stringify(listaDispositivos())}\n\n`);
       res.write(`event: mensajes\ndata: ${JSON.stringify(estadoMensaje())}\n\n`);
@@ -1267,6 +1500,7 @@ const server = http.createServer((req, res) => {
       res.write(`event: mensaje\ndata: ${JSON.stringify(mensajePublico(ultimoMensaje))}\n\n`); // se perdió el aviso por reconectar
     }
     avisarDispositivos();
+    if (!client.tecnico && !client.pendiente && datos.asignadas[h]) broadcast('asignadas', listaAsignadas(), true);
     console.log(`Dispositivo conectado: ${who} · ${client.equipo}${client.tecnico ? ' [técnico]' : client.mix ? ' [mezcla ' + client.mix + ']' : ''} (${clients.size} en total)`);
     req.on('close', () => {
       clients.delete(client);
@@ -1277,22 +1511,54 @@ const server = http.createServer((req, res) => {
   }
 
   if (url.pathname === '/api/login' && req.method === 'POST') {
-    if (pinOk(req)) { res.writeHead(204).end(); return; }
-    setTimeout(() => res.writeHead(403).end(), 800); // frena los intentos a ciegas
+    if (pinOk(req)) { res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ k: claveEscucha() })); return; }
+    const falta = pines.bloqueo(ipDe(req));
+    setTimeout(() => (falta ? res.writeHead(429, { 'Retry-After': String(falta), 'Content-Type': 'application/json' }).end(JSON.stringify({ espera: falta })) : res.writeHead(403).end()), 800);
     return;
   }
 
   if (url.pathname === '/api/set' && req.method === 'POST') {
     readJson(req, (b) => {
       if (!b || typeof b.addr !== 'string' || !['number', 'string'].includes(typeof b.value)) { res.writeHead(400).end(); return; }
-      const allowed = musicianCanWrite(b.addr) || (pinOk(req) && techCanWrite(b.addr));
+      const h = huella(req.headers['x-disp']), mix = mezclaDeAddr(b.addr);
+      const comoMusico = musicianCanWrite(b.addr) && puedeEnMezcla(h, mix);
+      const allowed = comoMusico || (techCanWrite(b.addr) && pinOk(req));
       if (!allowed) { res.writeHead(403).end(); return; }
       const antes = state[b.addr];
       const ok = writeOsc(b.addr, b.value);
+      if (ok && comoMusico && !req.headers['x-pin'] && antes !== state[b.addr]) apilar(mix, b.addr, antes);
       // Sin dispositivo identificado (p. ej. la pestaña se reconectó): si trae PIN, es el técnico.
       const c = clientePorCid(req.headers['x-cid']) || (pinOk(req) ? { cid: 'pin', tecnico: true, equipo: equipoDe(req.headers['user-agent']), ip: '' } : null);
       if (ok) registrar(c, b.addr, antes, state[b.addr]);
       res.writeHead(ok ? 204 : 400).end();
+    });
+    return;
+  }
+
+  // Grabar por USB: prepara el ruteo USB de la consola (guardando el que había) o lo devuelve. Responde cuando está comprobado.
+  if (url.pathname === '/api/grabarusb' && req.method === 'POST') {
+    if (!pinOk(req)) { res.writeHead(403).end(); return; }
+    readJson(req, async (b) => {
+      const r = grab.fase !== 'nada' ? { estado: 409, error: 'Hay una grabación en marcha.' } : await ruteoUsb(b?.accion, b?.modo);
+      res.writeHead(r.estado, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(r.error ? { error: r.error } : { ok: true }));
+    });
+    return;
+  }
+
+  // Botón «Grabar»: graba en este Mac. Responde al momento; el avance llega por el evento «grabacion».
+  if (url.pathname === '/api/grabar' && req.method === 'POST') {
+    if (!pinOk(req)) { res.writeHead(403).end(); return; }
+    readJson(req, (b) => {
+      const no = (t) => { res.writeHead(409, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: t })); };
+      if (b?.accion === 'empezar' && Object.hasOwn(UN.GRABAR, b.modo)) {
+        if (!GRABA_AQUI) return no('Este botón solo funciona cuando el servidor de la app está en un Mac.');
+        if (grab.fase !== 'nada') return no('Ya hay una grabación en marcha.');
+        grabarAqui(b.modo);
+      } else if (b?.accion === 'parar') { if (grab.fase !== 'grabando') return no('No hay ninguna grabación en marcha.'); avisarGrab({ fase: 'cerrando' }); grabProc.parar(); }
+      else if (b?.accion === 'abrir' && grab.ultimo && esLocal(req)) require('child_process').spawn('open', [grab.ultimo.dir], { stdio: 'ignore' }).on('error', () => {});
+      else { res.writeHead(400).end(); return; }
+      res.writeHead(204).end();
     });
     return;
   }
@@ -1549,11 +1815,59 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // Músico: elegir su mezcla, dejarla, pedir entrar en una con dueño o contestar a quien lo pide.
+  if (url.pathname === '/api/mezcla' && req.method === 'POST') {
+    readJson(req, (b) => {
+      const json = (code, o) => res.writeHead(code, { 'Content-Type': 'application/json' }).end(JSON.stringify(o));
+      const h = huella(req.headers['x-disp']), mix = Number(b?.mix), equipo = equipoDe(req.headers['user-agent']);
+      if (!h) return json(400, { error: 'Petición no válida.' });
+      if (b?.accion === 'elegir' || b?.accion === 'pedir') {
+        if (!BUSES.includes(mix) || !mezclaOfrecida(mix)) return json(404, { error: 'Esa mezcla no está disponible.' });
+        const libre = !datos.bloqueo || mixDe(h) === busVista(mix) || !duenos(mix, h).length;
+        if (libre) { if (mixDe(h) !== busVista(mix)) asignar(h, busVista(mix), equipo); return json(200, miEstado(h)); }
+        if (b.accion === 'elegir') return json(409, { ocupada: true });
+        return pedirMezcla(h, mix, equipo) ? json(202, {}) : json(429, { error: 'Hay demasiadas peticiones. Prueba en un momento.' });
+      }
+      if (b?.accion === 'dejar') { if (datos.asignadas[h]) asignar(h, 0); return json(200, miEstado(h)); }
+      if (b?.accion === 'responder') {
+        const p = peticiones.get(String(b.id));
+        if (!p) return json(404, { error: 'La petición ya no está.' });
+        if (!duenos(p.mix, p.h).includes(h) && !pinOk(req)) return json(403, {});
+        cerrarPeticion(p, b.si === true);
+        return json(200, {});
+      }
+      json(400, { error: 'Petición no válida.' });
+    });
+    return;
+  }
+  // Técnico: activar o no el bloqueo, y asignar o liberar la mezcla de un dispositivo.
+  if (url.pathname === '/api/asignar' && req.method === 'POST') {
+    if (!pinOk(req)) { res.writeHead(403).end(); return; }
+    readJson(req, (b) => {
+      if (typeof b?.activo === 'boolean') { datos.bloqueo = b.activo; guardarDatos(); avisarMezclas(); }
+      else if (b?.liberar === 'todas') { datos.asignadas = {}; guardarDatos(); avisarMezclas(); }
+      else if (/^[0-9a-f]{16}$/.test(b?.h) && (b.mix === 0 || BUSES.includes(b.mix))) asignar(b.h, b.mix, [...clients].find((c) => c.h === b.h)?.equipo);
+      else { res.writeHead(400).end(); return; }
+      res.writeHead(204).end();
+    });
+    return;
+  }
+  // Músico: sus mezclas guardadas y deshacer su último cambio.
+  if (url.pathname === '/api/mimezcla' && req.method === 'POST') {
+    readJson(req, (b) => {
+      const mix = Number(b?.mix), h = huella(req.headers['x-disp']);
+      const ok = b && BUSES.includes(mix) && mezclaOfrecida(mix) && puedeEnMezcla(h, mix);
+      const { estado, ...r } = ok ? miMezcla(mix, b) : { estado: 403, error: 'Esa no es tu mezcla.' };
+      res.writeHead(estado, { 'Content-Type': 'application/json' }).end(JSON.stringify(r));
+    });
+    return;
+  }
+
   // Músico: avisa en qué mezcla está (para el panel de dispositivos) y que vio un mensaje.
   if (url.pathname === '/api/presencia' && req.method === 'POST') {
     readJson(req, (b) => {
       const c = clientePorCid(b?.cid);
-      if (c) { c.mix = Number(b.mix) >= 1 && Number(b.mix) <= 6 ? Number(b.mix) : 0; avisarDispositivos(); }
+      if (c && c.h === huella(req.headers['x-disp'])) { c.mix = datos.bloqueo ? mixDe(c.h) : Number(b.mix) >= 1 && Number(b.mix) <= 6 ? Number(b.mix) : 0; avisarDispositivos(); }
       res.writeHead(204).end();
     });
     return;
@@ -1648,7 +1962,7 @@ const server = http.createServer((req, res) => {
 
   // Vista del servidor: sin PIN desde este mismo equipo; desde otro, con el PIN del técnico.
   if (url.pathname === '/api/servidor' && req.method === 'GET') {
-    if (!autorizadoServidor(req)) { setTimeout(() => res.writeHead(403).end(), req.headers['x-pin'] ? 800 : 0); return; } // frena los intentos a ciegas
+    if (!autorizadoServidor(req)) { res.writeHead(403).end(); return; }
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(estadoServidor()));
     return;
@@ -1695,7 +2009,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
     res.end(data);
   });
-});
+}
 
 // Si el puerto pedido (80 en Windows) está ocupado por otro programa, se usa el 8099.
 const PUERTO_ALT = 8099;
@@ -1718,7 +2032,7 @@ server.on('listening', () => {
   console.log('  Músicos:  ' + [NOMBRE_RED && `http://${NOMBRE_RED}.local${p}`, ...ips].filter(Boolean).join('  '));
   console.log('  Técnico:  ' + (PIN ? `…/tecnico  (p. ej. ${ips[0] || 'http://localhost' + p}/tecnico)` : 'desactivado (pon un "pinTecnico" en config.json)'));
   console.log(`  Servidor: http://localhost${p}/servidor  (estado, direcciones, QR y actualizaciones)`);
-  if (PIN === '1234') console.log('  ⚠  Cambia el PIN por defecto (1234) en config.json.');
+  if (PIN && (PIN === '1234' || PIN.length < 4)) console.log('  ⚠  El PIN del técnico es muy fácil de adivinar: cámbialo en config.json (mejor 6 cifras).');
   console.log(mixerIp ? `\nBuscando la mezcladora en ${mixerIp}…` : '\nBuscando la mezcladora en la red (autodescubrimiento)…');
 });
 server.listen(WEB_PORT);

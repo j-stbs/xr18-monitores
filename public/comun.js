@@ -18,7 +18,7 @@ window.XR = (() => {
   const colorOf = (idx = 0) => ({ c: SCRIBBLE[idx % 8], inv: idx >= 8, off: idx % 8 === 0 });
 
   // ---------- Estado compartido
-  const S = { state: {}, cfg: null, strips: [], grupos: [], meters: [], rta: [], analisis: null, asistente: {}, deshacer: {}, eqSlots: {}, acoples: { activo: false }, dispositivos: [], mensajes: null, historial: [], muteNombres: ['', '', '', ''], meterMap: null, connected: false, mixerName: '', version: '', actualizacion: null };
+  const S = { mia: 0, bloqueo: false, ocupadas: [], asignadas: null, state: {}, cfg: null, strips: [], grupos: [], meters: [], rta: [], analisis: null, asistente: {}, deshacer: {}, eqSlots: {}, acoples: { activo: false }, grabacion: { fase: 'nada' }, dispositivos: [], mensajes: null, historial: [], muteNombres: ['', '', '', ''], meterMap: null, connected: false, mixerName: '', version: '', actualizacion: null };
   const handlers = {};
   const on = (ev, fn) => (handlers[ev] ||= []).push(fn);
   const emit = (ev, d) => (handlers[ev] || []).forEach((f) => f(d));
@@ -37,12 +37,28 @@ window.XR = (() => {
   const getPin = () => pin;
   function setPin(p) { pin = p; if (p) sessionStorage.setItem('xr-pin', p); else sessionStorage.removeItem('xr-pin'); }
   async function login(p) {
-    try { return (await fetch('api/login', { method: 'POST', headers: { 'X-Pin': p } })).ok; } catch { return false; }
+    esperaPin = 0;
+    try {
+      const r = await fetch('api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Pin': p }, body: '{}' });
+      const d = await r.json().catch(() => ({}));
+      if (r.status === 429) esperaPin = d.espera || 30;
+      if (r.ok) { clave = d.k || ''; sessionStorage.setItem('xr-k', clave); if (S.cfg && !S.esTecnico) reconectar?.(); }
+      return r.ok;
+    } catch { return false; }
+  }
+  // Tras entrar con el PIN, el servidor da una clave para recibir los datos del técnico en tiempo real.
+  let clave = sessionStorage.getItem('xr-k') || '', reconectar = null, esperaPin = 0;
+  // Clave de este dispositivo: con ella el servidor sabe qué mezcla es la suya. No se enseña en ningún sitio.
+  let disp = '';
+  try { disp = localStorage.getItem('xr-disp') || ''; } catch {}
+  if (!/^[a-f0-9]{32}$/.test(disp)) {
+    disp = [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, '0')).join('');
+    try { localStorage.setItem('xr-disp', disp); } catch {}
   }
   // Identificador de este dispositivo/pestaña (para el panel de dispositivos y el historial).
   const cid = sessionStorage.getItem('xr-cid') || Math.random().toString(36).slice(2, 12);
   sessionStorage.setItem('xr-cid', cid);
-  const authHeaders = () => ({ 'Content-Type': 'application/json', 'X-Cid': cid, ...(pin ? { 'X-Pin': pin } : {}) });
+  const authHeaders = () => ({ 'Content-Type': 'application/json', 'X-Cid': cid, 'X-Disp': disp, ...(pin ? { 'X-Pin': pin } : {}) });
   function post(url, body) {
     return fetch(url, { method: 'POST', headers: authHeaders(), body: JSON.stringify(body) })
       .then((r) => { if (r.status === 403) emit('denied'); return r; })
@@ -71,18 +87,23 @@ window.XR = (() => {
   function presencia(mix) { presMix = mix || 0; post('api/presencia', { cid, mix: presMix }); }
   function connect(tecnico, mix = 0) {
     presMix = mix;
-    const q = new URLSearchParams({ cid });
-    if (tecnico) q.set('tecnico', '1');
+    const q = new URLSearchParams({ cid, d: disp });
+    if (tecnico) { q.set('tecnico', '1'); if (clave) q.set('k', clave); }
     if (mix) q.set('mix', String(mix));
     const es = new EventSource('api/events?' + q);
     // Al reconectar, el servidor nos ve como nuevos: le recordamos la mezcla.
     es.addEventListener('open', () => { if (!tecnico && presMix) setTimeout(() => presencia(presMix), 300); });
+    reconectar = () => { es.close(); connect(tecnico, presMix); };
     es.addEventListener('init', (e) => {
       const d = JSON.parse(e.data);
+      S.esTecnico = !!d.esTecnico;
+      for (const k of ['mia', 'bloqueo', 'ocupadas', 'asignadas']) if (d[k] !== undefined) S[k] = d[k];
+      // La clave ya no vale (cambió el PIN, por ejemplo): se renueva con el PIN de esta pestaña.
+      if (tecnico && !d.esTecnico && pin) login(pin).then((ok) => { if (!ok && !esperaPin) emit('denied'); });
       // El servidor se actualizó y se reinició: recargar para usar también la página nueva.
       if (S.version && d.version && d.version !== S.version) { location.reload(); return; }
       S.version = d.version || '';
-      Object.assign(S, { cfg: d.config, strips: d.strips, grupos: d.grupos, state: d.state, meterMap: d.meterMap, eqSlots: d.eqSlots || {}, acoples: d.acoples || { activo: false }, muteNombres: d.muteNombres || S.muteNombres });
+      Object.assign(S, { cfg: d.config, strips: d.strips, grupos: d.grupos, state: d.state, meterMap: d.meterMap, eqSlots: d.eqSlots || {}, acoples: d.acoples || { activo: false }, grabacion: d.grabacion || { fase: 'nada' }, muteNombres: d.muteNombres || S.muteNombres });
       setStatus(d.connected, d.mixerName);
       emit('structure');
     });
@@ -106,6 +127,7 @@ window.XR = (() => {
     es.addEventListener('asistente', (e) => { const d = JSON.parse(e.data); S.asistente[d.canal] = d; emit('asistente', d); });
     es.addEventListener('deshacer', (e) => { const d = JSON.parse(e.data); S.deshacer[d.canal] = d.disponible; emit('deshacer', d); });
     es.addEventListener('eqslots', (e) => { const d = JSON.parse(e.data); S.eqSlots[d.canal] = d; emit('eqslots', d); });
+    es.addEventListener('grabacion', (e) => { S.grabacion = JSON.parse(e.data); emit('grabacion'); });
     es.addEventListener('acoples', (e) => { S.acoples = JSON.parse(e.data); emit('acoples'); });
     es.addEventListener('grupos', (e) => { S.grupos = JSON.parse(e.data); emit('structure'); });
     es.addEventListener('dispositivos', (e) => { S.dispositivos = JSON.parse(e.data); emit('dispositivos'); });
@@ -113,6 +135,9 @@ window.XR = (() => {
     es.addEventListener('mensaje', (e) => emit('mensaje', JSON.parse(e.data)));
     es.addEventListener('historial', (e) => { S.historial = JSON.parse(e.data); emit('historial'); });
     es.addEventListener('actualizacion', (e) => { S.actualizacion = JSON.parse(e.data); emit('actualizacion'); });
+    es.addEventListener('mimezcla', (e) => { Object.assign(S, JSON.parse(e.data)); emit('mimezcla'); });
+    es.addEventListener('asignadas', (e) => { S.asignadas = JSON.parse(e.data); emit('asignadas'); });
+    for (const k of ['peticion', 'peticionfin', 'respuesta']) es.addEventListener(k, (e) => emit(k, JSON.parse(e.data)));
     es.addEventListener('mutenombres', (e) => { S.muteNombres = JSON.parse(e.data); emit('structure'); });
     // El técnico cambió qué mezclas se ofrecen o qué tiras ve cada una.
     es.addEventListener('vista', (e) => { const v = JSON.parse(e.data); if (S.cfg) Object.assign(S.cfg, v); emit('vista'); });
@@ -684,7 +709,8 @@ window.XR = (() => {
 
   return {
     S, on, emit, el, $, toDb, fromDb, fmtDb, clamp, pad2, colorOf, SCRIBBLE,
-    getPin, setPin, login, post, send, connect, presencia, cid, watch, refresh, resetWatches, addMeter, meterDb, bindDrag,
+    idioma: window.XRIdioma?.id || 'es', ponIdioma: (n) => window.XRIdioma?.poner(n),
+    getPin, setPin, login, esperaPin: () => esperaPin, post, send, connect, presencia, cid, watch, refresh, resetWatches, addMeter, meterDb, bindDrag,
     strip, row, list, paged, group, groupedStrips, compactButton, cssVar, fullscreenButton, stripName, stripColor, busName,
   };
 })();

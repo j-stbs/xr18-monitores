@@ -48,7 +48,7 @@ window.XRAviso = (function () {
       const notas = e.nueva.notas ? `<div class="av-notas">${esc(e.nueva.notas)}</div>` : '';
       const motivo = e.motivo ? `<p class="av-txt av-motivo">${esc(e.motivo)}</p>` : '';
       return { id: e.nueva.version, tit: 'Nueva versión disponible en GitHub', h: `Versión ${esc(e.nueva.version)}`,
-        sub: `Tienes la ${esc(e.actual)}${e.nueva.fecha ? ' · publicada el ' + new Date(e.nueva.fecha).toLocaleDateString('es') : ''}`,
+        sub: `Tienes la ${esc(e.actual)}${e.nueva.fecha ? ' · publicada el ' + new Date(e.nueva.fecha).toLocaleDateString(document.documentElement.lang || 'es') : ''}`,
         cuerpo: notas + motivo + (e.nueva.url ? `<a class="av-link" href="${esc(e.nueva.url)}" target="_blank" rel="noopener">Ver los cambios en GitHub ↗</a>` : ''),
         botones: [...(e.motivo ? [] : [['Actualizar ahora', 'aplicar', true]]), ['Más tarde', 'cerrar']] };
     }

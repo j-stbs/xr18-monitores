@@ -34,7 +34,7 @@
       e.preventDefault();
       ok.disabled = true; err.textContent = '';
       if (await XR.login(inp.value)) { XR.setPin(inp.value); authed = true; render(); }
-      else { err.textContent = 'PIN incorrecto.'; ok.disabled = false; inp.select(); }
+      else { const s = XR.esperaPin(); err.textContent = s ? `Demasiados intentos. Espera ${s} s y prueba otra vez.` : 'PIN incorrecto.'; ok.disabled = false; inp.select(); }
     };
     main.append(box);
     setTimeout(() => inp.focus(), 50);
@@ -1963,7 +1963,7 @@
   // ---------------------------------------------------------------- Escenas
   // Guardar la escena actual en el ordenador del servidor, descargarla como archivo, subir una y cargarla por partes.
   const escFetch = (url) => fetch(url, { headers: { 'X-Pin': XR.getPin() } }).then((r) => { if (r.status === 403) XR.emit('denied'); return r; });
-  const fechaCorta = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' }); };
+  const fechaCorta = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString(XR.idioma, { dateStyle: 'medium', timeStyle: 'short' }); };
   function descargar(escena) {
     const blob = new Blob([JSON.stringify(escena, null, 1)], { type: 'application/json' });
     const a = el('a');
@@ -2109,52 +2109,108 @@
 
   // ---------------------------------------------------------------- Menú Herramientas
   // Diálogos que se repintan con datos en vivo (un solo oyente por evento).
-  const vistas = { msg: null, dev: null, hist: null, un: null };
+  const vistas = { msg: null, dev: null, hist: null, un: null, rec: null };
   XR.on('mensajes', () => vistas.msg?.());
   XR.on('dispositivos', () => { vistas.msg?.(); vistas.dev?.(); });
   XR.on('historial', () => vistas.hist?.());
+  // Iconos (Feather, MIT): el contenido de un <svg> de 24×24.
+  const ICO = {
+    idioma: '<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+    mensaje: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    movil: '<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/>',
+    deshacer: '<path d="M1 4v6h6"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>',
+    ganancia: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+    salidas: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
+    efectos: '<path d="M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>',
+    escenas: '<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>',
+    grupos: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>',
+    ruteo: '<path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>',
+    grabar: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4" fill="currentColor"/>',
+    actualizar: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
+  };
+  const icono = (k) => { const s = el('span', 'ico'); s.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICO[k]}</svg>`; return s; };
+  // Cada herramienta: icono, nombre, para qué sirve, qué abre y, si hay algo que contar, un distintivo.
   const TOOLS = [
-    ['Mensajes a músicos', () => openMensajes()],
-    ['Dispositivos', () => openDispositivos(), () => S.dispositivos.filter((d) => !d.tecnico).length],
-    ['Asistente de ganancia', () => openGanancia()],
-    ['Historial y deshacer', () => openHistorial()],
-    ['Escenas', () => $('btnEsc').onclick()],
-    ['Grupos', () => $('btnGroups').onclick()],
-    ['Salidas: EQ, GEQ y compresor', () => openSalida('/lr')],
-    ['Efectos (FX 1-4)', () => openFx(1)],
-    ['Ruteo: entradas, USB, Ultranet y salidas', () => openRuteo()],
-    ['Actualizaciones', () => XRAviso.actualizar(S.actualizacion, true), () => (S.actualizacion?.nueva ? 'nueva' : null)],
+    ['En directo', [
+      ['mensaje', 'Mensajes', 'Avisos a los músicos', () => openMensajes()],
+      ['movil', 'Dispositivos', 'Quién está conectado y en qué mezcla', () => openDispositivos(), () => S.dispositivos.filter((d) => !d.tecnico).length || null],
+      ['deshacer', 'Historial y deshacer', 'Quién cambió qué, y volver atrás', () => openHistorial()],
+    ]],
+    ['Sonido', [
+      ['ganancia', 'Asistente de ganancia', 'Ajustar las entradas mientras tocan', () => openGanancia()],
+      ['salidas', 'Salidas', 'EQ y compresor del Main y las mezclas', () => openSalida('/lr')],
+      ['efectos', 'Efectos', 'FX 1–4: tipo y ajustes', () => openFx(1)],
+    ]],
+    ['Consola', [
+      ['escenas', 'Escenas', 'Guardar y cargar la mezcla completa', () => $('btnEsc').onclick()],
+      ['grupos', 'Grupos', 'Grupos de canales y de mute', () => $('btnGroups').onclick()],
+      ['ruteo', 'Ruteo', 'Entradas, Ultranet, salidas y USB', () => openRuteo()],
+      ['grabar', 'Grabar por USB', 'Un archivo por canal', () => openGrabar(), () => (S.grabacion.fase !== 'nada' ? 'grabando' : UNX.modoGrabar(S.state) ? 'lista' : null)],
+    ]],
+    ['Aplicación', [
+      ['actualizar', 'Actualizaciones', 'Versión de la app', () => XRAviso.actualizar(S.actualizacion, true), () => (S.actualizacion?.nueva ? 'nueva' : null)],
+      ['idioma', XR.idioma === 'en' ? 'Español' : 'English', XR.idioma === 'en' ? 'Cambiar a español' : 'Switch to English', () => XR.ponIdioma(XR.idioma === 'en' ? 'es' : 'en')],
+    ]],
   ];
   // Aviso de nueva versión en GitHub (lo busca el servidor; instalar solo cuando el técnico lo pide).
   XRAviso.montar({ peticion: (accion) => XR.post('api/actualizacion', { accion }) });
-  XR.on('actualizacion', () => XRAviso.actualizar(S.actualizacion));
-  function closeMenu() { $('toolsMenu').hidden = true; $('btnTools').classList.remove('on'); }
+  XR.on('actualizacion', () => { XRAviso.actualizar(S.actualizacion); $('btnTools').classList.toggle('novedad', !!S.actualizacion?.nueva); });
+  function closeMenu(devolverFoco) {
+    $('toolsMenu').hidden = true;
+    $('btnTools').classList.remove('on');
+    $('btnTools').setAttribute('aria-expanded', 'false');
+    if (devolverFoco === true) $('btnTools').focus();
+  }
   $('btnTools').onclick = (e) => {
     e.stopPropagation();
     const m = $('toolsMenu');
     if (!m.hidden) { closeMenu(); return; }
     m.innerHTML = '';
-    for (const [t, fn, count] of TOOLS) {
-      const b = el('button', '', t);
-      const n = count?.();
-      if (n != null) b.append(el('span', 'cnt', String(n)));
-      b.onclick = () => { closeMenu(); fn(); };
-      m.append(b);
-    }
+    const cols = [el('div', 'col'), el('div', 'col')]; // en directo y sonido | consola y aplicación
+    m.append(...cols);
+    TOOLS.forEach(([titulo, items], i) => {
+      const g = el('section');
+      const h = el('h3', '', titulo), lista = el('div', 'its');
+      for (const [ico, t, desc, fn, cuenta] of items) {
+        const b = el('button'), tx = el('span', 'tx');
+        b.type = 'button';
+        tx.append(el('b', '', t), el('small', '', desc));
+        b.append(icono(ico), tx);
+        const n = cuenta?.();
+        if (n != null) b.append(el('span', 'cnt', String(n)));
+        b.onclick = () => { closeMenu(); fn(); };
+        lista.append(b);
+      }
+      g.append(h, lista);
+      cols[i < 2 ? 0 : 1].append(g);
+    });
     const r = $('btnTools').getBoundingClientRect();
-    m.style.top = r.bottom + 6 + 'px';
-    m.style.right = Math.max(8, innerWidth - r.right) + 'px';
+    m.style.setProperty('--top', r.bottom + 6 + 'px'); // en el móvil no se usa: sale desde abajo
     m.hidden = false;
+    // Alineado con el botón, pero sin salirse de la pantalla por la izquierda.
+    m.style.setProperty('--right', Math.max(8, Math.min(innerWidth - r.right, innerWidth - m.offsetWidth - 8)) + 'px');
     $('btnTools').classList.add('on');
+    $('btnTools').setAttribute('aria-expanded', 'true');
+    if (e.detail === 0) m.querySelector('button').focus(); // abierto con el teclado
   };
-  document.addEventListener('click', (e) => { if (!$('toolsMenu').hidden && !e.target.closest('#toolsMenu')) closeMenu(); });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
+  document.addEventListener('click', (e) => { if (!$('toolsMenu').hidden && !e.target.closest('#toolsMenu button')) closeMenu(); });
+  document.addEventListener('keydown', (e) => {
+    const m = $('toolsMenu');
+    if (m.hidden) return;
+    if (e.key === 'Escape') { closeMenu(true); return; }
+    const paso = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+    if (!paso) return;
+    e.preventDefault();
+    e.stopPropagation(); // las flechas también pasan de página en la vista
+    const bs = [...m.querySelectorAll('button')], k = bs.indexOf(document.activeElement);
+    bs[k < 0 ? (paso > 0 ? 0 : bs.length - 1) : (k + paso + bs.length) % bs.length].focus();
+  }, true);
 
   const haceCuanto = (t) => {
     const m = Math.round((Date.now() - t) / 60000);
     return m < 1 ? 'ahora' : m < 60 ? `hace ${m} min` : `hace ${Math.floor(m / 60)} h ${m % 60} min`;
   };
-  const hora = (t) => new Date(t).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const hora = (t) => new Date(t).toLocaleTimeString(XR.idioma, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const mixLabel = (m) => (m ? `Mezcla ${m} · ${XR.busName(m)}` : 'Eligiendo mezcla');
   // ---------------------------------------------------------------- Ruteo Ultranet
   // Qué sale por cada una de las 16 salidas Ultranet de la XR18: una Midas DN4816-O (16 XLR) o mezcladores P16.
@@ -2303,14 +2359,10 @@
     },
     usb() {
       const t = tablaSalidas({ n: RT.usb.n, etiqueta: (k) => `el envío USB ${k}`, dir: RT.usb.dir, fuentes: UNX.USB_FUENTES, medidor: RT.usb.medidor, que: 'los envíos USB' });
-      const grabar = botonRt('Preajuste para grabar', 'Canales 1–16 en USB 1–16 (en la entrada, sin el procesado) y Main L/R en 17/18', () => {
-        if (!confirm('¿Mandar los canales 1–16 por USB 1–16 (tomados en la entrada, antes de la EQ y del fader) y Main L/R por USB 17/18?')) return;
-        for (let k = 1; k <= 16; k++) { XR.send(RT.usb.dir(k, 'src'), k - 1); XR.send(RT.usb.dir(k, 'pos'), 2); }
-        for (const [k, s] of [[17, 36], [18, 37]]) { XR.send(RT.usb.dir(k, 'src'), s); XR.send(RT.usb.dir(k, 'pos'), UNX.POST); }
-      });
+      const grabar = botonRt('Grabar por USB, paso a paso…', 'Prepara la consola para grabar un archivo por canal', () => { $('unDlg').close(); openGrabar(); });
       t.nodos = [el('p', 'note', 'Qué manda la consola al ordenador por cada uno de los 18 canales USB (para grabar). Los retornos USB que llegan del ordenador se eligen en la pestaña Entradas.'),
         ...t.nodos, rowOf(grabar),
-        ayudaDe('Para grabar el servicio canal a canal, usa el preajuste: cada canal sale tal como entra (con la ganancia, sin EQ ni compresor ni fader), así luego se puede mezclar de nuevo. Main L/R sale como lo oye la sala.',
+        ayudaDe('Para grabar canal a canal, usa «Grabar por USB, paso a paso»: pone los canales 1–16 en USB 1–16 y Main L/R en 17/18, y al terminar devuelve el ruteo que había.',
           'En el ordenador, la XR18 aparece como tarjeta de sonido de 18 entradas. Los niveles de la derecha son los que salen por cada canal USB.')];
       return t;
     },
@@ -2393,6 +2445,174 @@
   XR.on('update', (d) => { if (vistas.un && Object.keys(d).some((a) => RUTEO_RE.test(a))) { vistas.un.opciones?.(); vistas.un.valores(); } });
   XR.on('structure', () => { if (vistas.un) { vistas.un.opciones?.(); vistas.un.valores(); } });
 
+  // ---------------------------------------------------------------- Grabar por USB, paso a paso
+  let recTimer = null, recSO = /Win/.test(navigator.userAgent) ? 'win' : 'mac', recModo = 'eq';
+  const recTiempo = (s) => [Math.floor(s / 3600), Math.floor(s / 60) % 60, Math.floor(s) % 60].slice(s >= 3600 ? 0 : 1).map((n) => String(n).padStart(2, '0')).join(':');
+  function openGrabar() {
+    const dlg = $('recDlg');
+    dlg.innerHTML = '';
+    recModo = UNX.modoGrabar(S.state) || recModo;
+    let ocupado = false, error = '', errorG = '';
+    const f = el('div', 'dbody rec');
+    const nota = (...t) => { const p = el('p', 'note'); p.append(...t); return p; };
+    const elegir = (ops, valor, fn) => {
+      const s = el('div', 'seg');
+      for (const [k, t] of ops) { const b = el('button', '', t); b.type = 'button'; b.dataset.k = k; b.onclick = () => { fn(k); pinta(); }; s.append(b); }
+      s.marcar = () => { for (const b of s.children) { b.classList.toggle('sel', b.dataset.k === valor()); b.setAttribute('aria-pressed', b.dataset.k === valor()); } };
+      return s;
+    };
+    const llamar = async (url, cuerpo) => {
+      const r = await XR.post(url, cuerpo).catch(() => null);
+      return r?.ok ? '' : (r && (await r.json().catch(() => ({}))).error) || 'Sin conexión con el servidor.';
+    };
+
+    // Qué se graba (vale para el botón y para los pasos)
+    const modos = el('div', 'opciones');
+    for (const [k, t, d] of [['eq', 'Después de la EQ', 'Con la EQ de cada canal. Suena más hecho, pero la EQ ya no se puede quitar.'], ['crudo', 'Sin procesar', 'Tal como entra cada micrófono. Para mezclar después desde cero.']]) {
+      const b = el('button', 'opcion'); b.type = 'button'; b.dataset.k = k;
+      b.append(el('b', '', t), el('small', '', d));
+      b.onclick = () => { recModo = k; error = ''; pinta(); };
+      modos.append(b);
+    }
+
+    // Botón rápido: graba el Mac donde está la app
+    const rapido = el('div', 'rapido'), bRec = el('button', 'brec'), rTx = el('div', 'rtx'), rT = el('b'), rS = el('small');
+    bRec.type = 'button';
+    bRec.append(el('i'), el('span'));
+    rTx.append(rT, rS);
+    rapido.append(bRec, rTx);
+    bRec.onclick = async () => {
+      bRec.disabled = true; errorG = '';
+      errorG = await llamar('api/grabar', S.grabacion.fase === 'grabando' ? { accion: 'parar' } : { accion: 'empezar', modo: recModo });
+      pinta();
+    };
+    const errG = el('p', 'warn'), hecho = el('div', 'rechecho');
+
+    // Pasos plegables para grabar con otro programa u otro ordenador
+    const pasos = el('div', 'pasos');
+    const paso = (titulo, ...nodos) => {
+      const d = el('details', 'paso'), s = el('summary'), c = el('div', 'cont');
+      s.append(el('i', 'num', String(pasos.children.length + 1)), el('span', '', titulo), el('small', 'res'));
+      c.append(...nodos);
+      d.append(s, c);
+      d.name = 'recpaso'; // al abrir uno se cierra el anterior
+      d.addEventListener('toggle', () => { if (d.open && dlg.open) d.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+      pasos.append(d);
+      return d;
+    };
+    const so = elegir([['win', 'Windows'], ['mac', 'Mac']], () => recSO, (k) => (recSO = k));
+    const cable = nota();
+    const p1 = paso('Conecta el ordenador', so, cable);
+    const prep = el('button', 'primary'); prep.type = 'button';
+    const pedir = async (cuerpo) => { ocupado = true; error = ''; pinta(); error = await llamar('api/grabarusb', cuerpo); ocupado = false; pinta(); };
+    prep.onclick = () => pedir({ accion: 'preparar', modo: recModo });
+    const err = el('p', 'warn'), nPrep = nota();
+    const p2 = paso('Prepara la consola', nPrep, rowOf(prep), err);
+    const niv = el('div', 'recniv'), celdas = [];
+    for (let k = 1; k <= 18; k++) {
+      const c = el('div', 'c'), n = el('span'), b = barra();
+      c.append(el('b', '', String(k)), n, b.bar);
+      niv.append(c);
+      celdas.push({ k, n, ...b });
+    }
+    paso('Comprueba que llega señal', nota('Que alguien hable o toque: se tiene que mover la barra de su canal. El número es la entrada que verás en el ordenador.'), niv);
+    const como = el('div', 'como');
+    paso('Graba en el ordenador', como);
+    const dev = el('button', '', 'Devolver el ruteo USB'); dev.type = 'button';
+    dev.onclick = () => pedir({ accion: 'restaurar' });
+    const notaDev = nota();
+    paso('Al terminar', notaDev, rowOf(dev));
+
+    const pinta = () => {
+      const G = S.grabacion, aqui = !!G.aqui, activa = G.fase !== 'nada';
+      const puesto = ocupado || error ? null : UNX.modoGrabar(S.state), antes = S.cfg?.usbAntes;
+      const leida = UNX.rutaGrabar('eq').every(([a]) => S.state[a] !== undefined); // recién arrancada, la app aún está leyendo
+      so.marcar();
+      for (const b of modos.children) { b.classList.toggle('sel', b.dataset.k === recModo); b.setAttribute('aria-pressed', b.dataset.k === recModo); b.disabled = activa; }
+
+      // Botón rápido
+      rapido.className = 'rapido ' + G.fase;
+      bRec.hidden = !aqui;
+      bRec.disabled = !['nada', 'grabando'].includes(G.fase) || (G.fase === 'nada' && (!S.connected || !leida || ocupado));
+      bRec.lastChild.textContent = G.fase === 'grabando' ? 'Detener' : 'Grabar';
+      const [t1, t2] = !aqui ? ['Graba con otro ordenador', 'El botón Grabar solo aparece cuando el servidor de la app está en un Mac. Sigue los pasos de abajo.']
+        : G.fase === 'grabando' ? [recTiempo(G.t || 0), G.mudo > 5 ? 'Llega silencio total: revisa el cable USB y el permiso de micrófono del Mac.' : `Grabando 18 pistas${G.horas != null ? ` · espacio para ${G.horas} h` : ''}`]
+        : G.fase === 'preparando' ? ['Preparando…', G.permiso ? 'El Mac pregunta si la app puede usar el micrófono: pulsa Permitir en su pantalla.' : 'La consola y el grabador. La primera vez tarda unos segundos.']
+        : G.fase === 'cerrando' ? ['Cerrando los archivos…', ''] : G.fase === 'reparando' ? ['Quitando chasquidos…', 'No cierres la app hasta que termine.']
+        : !S.connected ? ['La consola no está conectada', ''] : !leida ? ['Leyendo la consola…', '']
+        : ['Grabar en el Mac de la app', 'Con la consola conectada a ese Mac por USB. Prepara la consola, graba un archivo por canal y al terminar la deja como estaba.'];
+      rT.textContent = t1; rS.textContent = t2; rS.hidden = !t2;
+      const eg = errorG || (G.fase === 'nada' ? G.error : '');
+      errG.hidden = !eg; errG.textContent = eg || '';
+      const u = G.ultimo;
+      hecho.hidden = !u || activa;
+      if (u && hecho.dataset.k !== u.dir + u.segundos) {
+        hecho.dataset.k = u.dir + u.segundos;
+        hecho.innerHTML = '';
+        const tx = el('div');
+        tx.append(el('b', '', `Última grabación · ${recTiempo(u.segundos)}`), el('small', '', `grabaciones/${u.nombre}`));
+        const avisos = [u.reparada ? 'Esta es la copia sin chasquidos; la original está al lado.' : u.cortes ? `${u.cortes} cortes: pueden oírse chasquidos.` : '', u.saturadas?.length ? `Llegaron al máximo: ${u.saturadas.join(', ')}.` : '', u.sinSenal === 18 ? 'Ningún canal tenía señal.' : ''].filter(Boolean);
+        if (avisos.length) tx.append(el('small', '', avisos.join(' ')));
+        hecho.append(tx);
+        if (['localhost', '127.0.0.1'].includes(location.hostname)) { const b = el('button', '', 'Abrir carpeta'); b.type = 'button'; b.onclick = () => XR.post('api/grabar', { accion: 'abrir' }); hecho.append(b); }
+      }
+
+      // Pasos
+      p2.classList.toggle('hecho', !!puesto && leida);
+      p1.querySelector('.res').textContent = recSO === 'win' ? 'Windows' : 'Mac';
+      p2.querySelector('.res').textContent = !leida ? '' : ocupado ? 'comprobando…' : error ? 'sin confirmar' : puesto ? `lista · ${UNX.GRABAR[puesto].min}` : 'sin preparar';
+      nPrep.textContent = `Pone los canales 1–16 (${UNX.GRABAR[recModo].min}) en USB 1–16 y el Main L/R en USB 17/18. No cambia lo que se oye en la sala ni en los monitores.`;
+      prep.disabled = ocupado || activa || !leida || !S.connected || puesto === recModo;
+      prep.textContent = ocupado ? 'Un momento…' : puesto === recModo ? 'Consola preparada' : puesto ? `Cambiar a «${UNX.GRABAR[recModo].min}»` : 'Preparar la consola';
+      err.hidden = !error; err.textContent = error;
+      dev.disabled = ocupado || activa || !antes || !S.connected;
+      notaDev.textContent = antes ? `Para la grabación en el ordenador y devuelve el ruteo USB que había antes (guardado ${hora(antes)}).` : puesto ? 'Para la grabación en el ordenador. La consola ya tenía este ruteo: no hay nada que devolver.' : 'Para la grabación en el ordenador. Si preparaste la consola aquí, este botón devuelve el ruteo USB que había antes.';
+      cable.textContent = 'Con un cable USB, del puerto USB de la consola directo al ordenador que va a grabar, sin concentrador (hub). '
+        + (recSO === 'win' ? 'En Windows hace falta el controlador USB de la consola: descárgalo de la página de la XR18 en behringer.com, instálalo y reinicia.' : 'En el Mac no hay que instalar nada: aparece como «X18/XR18».')
+        + ' Si el ordenador solo ve 2 canales, cambia la interfaz USB de la consola a 18 canales en los ajustes de X AIR Edit.';
+      como.innerHTML = '';
+      const ol = el('ol', 'sub'), li = (t) => ol.append(el('li', '', t));
+      li('Pon el programa a la misma frecuencia que la consola, normalmente 48 kHz, y el buffer en 1024 o más. Al grabar, el retardo no importa.');
+      if (recSO === 'mac') li('Elige «X18/XR18» como dispositivo de entrada (Logic, REAPER…).');
+      else li('En REAPER: Preferencias → Audio → Dispositivo, elige ASIO y el controlador de la consola, y activa las entradas 1 a 18.');
+      li('Crea una pista mono por canal: pista 1 con la entrada 1, pista 2 con la entrada 2… El Main es la 17 y la 18.');
+      li('Arma las pistas, comprueba que se mueven los niveles y graba.');
+      como.append(ol);
+      if (recSO === 'win') como.append(nota('Sirve cualquier programa multipista que use ASIO. Los que no lo usan suelen ver solo 2 canales.'));
+      for (const c of celdas) {
+        const fu = S.state[RT.usb.dir(c.k, 'src')];
+        c.n.textContent = UNX.FUENTES[fu]?.tipo === 'ch' ? nombreCh(UNX.FUENTES[fu].n) || UNX.FUENTES[fu].txt : fuenteUn(fu);
+      }
+    };
+    const niveles = () => { const m = S.ultranet || []; for (const c of celdas) pintaBarra(c, m[RT.usb.medidor(c.k)]); };
+    const h2 = el('h2', '', 'Grabar por USB');
+    h2.tabIndex = -1; h2.autofocus = true; // que el foco no caiga en el primer botón
+    f.append(h2, modos, rapido, errG, hecho, el('h3', 'otro', 'Con otro programa u otro ordenador'), pasos, closeBtn(dlg));
+    if (!S.grabacion.aqui) p1.open = true;
+    dlg.append(f);
+    pinta(); niveles();
+    vistas.rec = { pinta, niveles };
+    if (!dlg.open) dlg.showModal();
+    clearInterval(recTimer);
+    const pedirNiveles = () => { if (dlg.open) XR.post('api/ultranet', {}); };
+    pedirNiveles();
+    recTimer = setInterval(pedirNiveles, 4000);
+  }
+  // Mientras se graba, la cabecera lo muestra siempre.
+  const pintaRec = () => {
+    const G = S.grabacion, b = $('btnRec');
+    b.hidden = G.fase === 'nada' || $('btnTools').hidden;
+    b.lastElementChild.textContent = G.fase === 'grabando' ? recTiempo(G.t || 0) : 'USB…';
+    vistas.rec?.pinta();
+  };
+  $('btnRec').onclick = () => openGrabar();
+  XR.on('grabacion', pintaRec);
+  XR.on('structure', pintaRec);
+  $('recDlg').addEventListener('close', () => { clearInterval(recTimer); vistas.rec = null; S.ultranet = []; });
+  XR.on('ultranet', () => vistas.rec?.niveles());
+  XR.on('vista', () => vistas.rec?.pinta());
+  XR.on('update', (d) => { if (vistas.rec && Object.keys(d).some((a) => a.startsWith('/routing/usb/') || a.endsWith('/config/name'))) vistas.rec.pinta(); });
+
   function closeBtn(dlg) { const c = el('button', '', 'Cerrar'); c.type = 'button'; c.onclick = () => dlg.close(); const r = rowOf(c); r.classList.add('end'); return r; }
 
   // ---------------------------------------------------------------- Mensajes a los músicos
@@ -2461,6 +2681,32 @@
   }
 
   // ---------------------------------------------------------------- Dispositivos conectados
+  // Mezcla de un dispositivo: el técnico la cambia o la libera.
+  const selMezcla = (h, mix) => {
+    const s = el('select'); s.title = 'Mezcla de este móvil';
+    const op = (v, t) => { const o = el('option', '', t); o.value = v; s.append(o); };
+    op(0, 'Sin mezcla');
+    for (const m of S.cfg.mezclas) op(m, mixLabel(m));
+    s.value = String(S.cfg.mezclas.includes(mix) ? mix : 0);
+    s.onchange = () => XR.post('api/asignar', { h, mix: Number(s.value) });
+    return s;
+  };
+  // Un músico pide entrar en una mezcla que ya tiene otro móvil.
+  const pintaPeticiones = () => {
+    const lista = (authed && S.asignadas?.peticiones) || [];
+    document.querySelectorAll('.peticion').forEach((c) => { if (!lista.some((p) => p.id === c.dataset.pet)) c.remove(); });
+    for (const p of lista) {
+      if (document.querySelector(`[data-pet="${p.id}"]`)) continue;
+      const c = el('div', 'peticion'); c.dataset.pet = p.id;
+      const si = el('button', 'primary', 'Permitir'), no = el('button', '', 'No');
+      const r = (v) => { XR.post('api/mezcla', { accion: 'responder', id: p.id, si: v }); c.remove(); };
+      si.onclick = () => r(true); no.onclick = () => r(false);
+      c.append(el('p', '', `Otro móvil (${p.equipo}) quiere entrar en ${mixLabel(p.mix)}`), no, si);
+      document.body.append(c);
+    }
+  };
+  XR.on('asignadas', () => { pintaPeticiones(); vistas.dev?.(); });
+  XR.on('structure', pintaPeticiones);
   function openDispositivos() {
     const dlg = $('devDlg');
     const draw = () => {
@@ -2475,19 +2721,42 @@
         it.append(el('span', 'ic', ICON[d.equipo] || '🌐'));
         const info = el('div');
         info.append(el('b', '', d.tecnico ? 'Técnico' : mixLabel(d.mix)),
-          el('small', '', `${d.equipo} · ${d.ip} · conectado ${haceCuanto(d.desde)}${d.cid === XR.cid ? ' · este' : ''}`));
+          el('small', '', `${d.equipo} · ${d.ip} · conectado ${haceCuanto(d.desde)}${d.cid === XR.cid ? ' · este equipo' : ''}`));
         it.append(info);
         if (!d.tecnico) {
           const b = el('button', 'sm', 'Mensaje');
           b.type = 'button';
           b.onclick = () => { dlg.close(); openMensajes('cid:' + d.cid); };
-          it.append(b);
+          const der = el('div', 'devbt');
+          if (d.h) der.append(selMezcla(d.h, d.mix));
+          der.append(b);
+          it.append(der);
         } else it.append(el('span'));
         list.append(it);
       }
       // Mezclas sin nadie conectado: útil antes de empezar.
       const vacias = S.cfg.mezclas.filter((m) => !S.dispositivos.some((d) => !d.tecnico && d.mix === m));
       f.append(list);
+      // Bloqueo: cada móvil, solo su mezcla. Y las mezclas reservadas por móviles que ahora no están.
+      const A = S.asignadas || { activo: false, lista: [] };
+      const lb = el('label', 'devlock'), ch = el('input');
+      ch.type = 'checkbox'; ch.checked = A.activo; ch.onchange = () => XR.post('api/asignar', { activo: ch.checked });
+      const lt = el('span'); lt.append(el('b', '', 'Cada móvil, solo su mezcla'), el('small', '', A.activo ? 'Para entrar en una mezcla que ya tiene alguien hace falta tu permiso o el suyo.' : 'Ahora cualquier músico puede entrar en cualquier mezcla y moverla.'));
+      lb.append(ch, lt);
+      f.append(lb);
+      const fuera = A.activo ? A.lista.filter((a) => !a.enLinea).sort((a, b) => a.mix - b.mix) : [];
+      if (fuera.length) {
+        f.append(el('h3', '', 'Asignadas a móviles que no están conectados'));
+        const l2 = el('div', 'devlist');
+        for (const a of fuera) {
+          const it = el('div', 'dev'), info = el('div');
+          info.append(el('b', '', mixLabel(a.mix)), el('small', '', `${a.equipo || 'Navegador'} · visto ${haceCuanto(a.visto)}`));
+          const b = el('button', 'sm', 'Liberar'); b.type = 'button'; b.onclick = () => XR.post('api/asignar', { h: a.h, mix: 0 });
+          it.append(el('span', 'ic', ICON[a.equipo] || '🌐'), info, b);
+          l2.append(it);
+        }
+        f.append(l2, el('p', 'note', 'Se liberan solas a las 12 horas si otro músico las elige.'));
+      }
       if (vacias.length) f.append(el('p', 'note', 'Sin nadie conectado: ' + vacias.map(mixLabel).join(', ') + '.'));
       f.append(closeBtn(dlg));
       dlg.append(f);
@@ -2786,6 +3055,7 @@
   // ---------------------------------------------------------------- Arranque
   XR.on('structure', render);
   XR.on('status', () => { if (S.cfg) $('subtitle').textContent = S.mixerName || 'XR18'; });
-  if (XR.getPin()) XR.login(XR.getPin()).then((ok) => { authed = ok; if (!ok) XR.setPin(''); render(); });
-  XR.connect(true);
+  // Con el PIN de esta pestaña se entra antes de conectar, para recibir desde el principio los datos del técnico.
+  if (XR.getPin()) XR.login(XR.getPin()).then((ok) => { authed = ok; if (!ok) XR.setPin(''); XR.connect(true); });
+  else XR.connect(true);
 }

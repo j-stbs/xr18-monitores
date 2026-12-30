@@ -29,7 +29,7 @@ func permiso() -> Bool {
   default: return false
   }
 }
-// Con «SIMULADO» no se abre ninguna entrada: 18 canales con un tono de 100 Hz × canal (para probar sin consola).
+// Con «SIMULADO» no se abre ninguna entrada: 18 canales con un tono de 100,37 Hz × canal (para probar sin consola).
 let simulado = args[2] == "SIMULADO"
 if !simulado && !permiso() { fallo("permiso", "macOS no deja usar el micrófono a esta app") }
 
@@ -65,6 +65,29 @@ var frec = simulado ? 48000.0 : 0.0
 if !simulado { var a = direccion(kAudioDevicePropertyNominalSampleRate), n = UInt32(8); AudioObjectGetPropertyData(dev, &a, 0, nil, &n, &frec) }
 guard frec > 0 else { fallo("frecuencia", "no se pudo leer la frecuencia de muestreo") }
 
+// ---- Leer con margen. La consola entrega el audio USB a trompicones: con el buffer normal (512) a veces se leía el final
+// del bloque antes de que llegara, y quedaba grabado un trozo viejo del anillo del controlador (un chasquido). Con un
+// buffer grande y empezando a leer a mitad del ciclo, el audio lleva decenas de ms escrito cuando se lee.
+var bloque: UInt32 = 512
+if !simulado {
+  var a = direccion(kAudioDevicePropertyBufferFrameSizeRange), r = AudioValueRange(), n = UInt32(MemoryLayout<AudioValueRange>.size)
+  if AudioObjectGetPropertyData(dev, &a, 0, nil, &n, &r) == noErr {
+    a = direccion(kAudioDevicePropertyBufferFrameSize)
+    var q = UInt32(max(r.mMinimum, min(r.mMaximum, 4096)))
+    AudioObjectSetPropertyData(dev, &a, 0, nil, 4, &q)
+    n = 4; AudioObjectGetPropertyData(dev, &a, 0, nil, &n, &bloque)
+  }
+  a = direccion(kAudioDevicePropertyIOCycleUsage)
+  var uso: Float32 = 0.5
+  AudioObjectSetPropertyData(dev, &a, 0, nil, 4, &uso)
+}
+// ('ring' = kAudioDevicePropertyZeroTimeStampPeriod) Tamaños posibles del anillo: un trozo viejo es idéntico, en todos los canales, a lo de hace un anillo entero.
+var anillos = [Int(frec) / 4]
+if !simulado {
+  var a = direccion(0x7269_6E67), v: UInt32 = 0, n = UInt32(4)
+  if AudioObjectGetPropertyData(dev, &a, 0, nil, &n, &v) == noErr, v >= 1024, v <= 200_000, Int(v) != anillos[0] { anillos.append(Int(v)) }
+}
+
 // ---- WAV mono de 24 bits. La cabecera se actualiza cada pocos segundos: si algo se corta, el archivo se puede abrir.
 final class Wav {
   let h: FileHandle; var bytes = 0; var datos = Data()
@@ -90,11 +113,44 @@ final class Wav {
 var wavs: [Wav] = []
 do { wavs = try pistas.map { try Wav(carpeta.appendingPathComponent($0.archivo)) } } catch { fallo("archivo", error.localizedDescription) }
 
-// ---- Grabación: el hilo de audio solo copia; se escribe en otra cola.
+// ---- Grabación: el bloque se recibe en el propio hilo de audio (sin cola), que solo copia; se escribe en otra cola.
 let escritura = DispatchQueue(label: "escritura", qos: .userInitiated), audio = DispatchQueue(label: "audio", qos: .userInteractive)
 var frames = 0, huecos = 0, perdidas = 0, esperado = -1.0
 var pico = [Float](repeating: 0, count: pistas.count), picoTotal = pico, saturadas = [Int](repeating: 0, count: pistas.count)
 var ultimo = Date(), terminado = false, proc: AudioDeviceIOProcID?
+
+// Busca trozos viejos en lo que acaba de llegar. `historia` guarda las últimas muestras de todos los canales.
+let largo = anillos.max()! + 16384
+var historia = [Float](repeating: 0, count: largo * nCanales), total = 0
+var racha = [Int](repeating: 0, count: anillos.count), peso = racha, ceros = 0, silencios = 0, viejos = 0, viejas = 0, trozos: [[Int]] = []
+func cerrarRacha(_ j: Int, _ fin: Int) {
+  // Seis muestras seguidas iguales, o menos si coinciden muchos canales con sonido a la vez: no es casualidad.
+  if racha[j] >= 6 || peso[j] >= 12 { apuntar(fin, racha[j]) }
+  racha[j] = 0; peso[j] = 0
+}
+func apuntar(_ fin: Int, _ n: Int) { viejos += 1; viejas += n; if trozos.count < 200_000 { trozos.append([fin - n, n]) } }
+func buscarViejos(_ m: [Float], _ n: Int, _ inicio: Int) { // inicio: posición en el archivo de la primera muestra
+  m.withUnsafeBufferPointer { m in historia.withUnsafeMutableBufferPointer { h in
+    for f in 0..<n {
+      let i = total + f, fila = (i % largo) * nCanales
+      // Silencio exacto en todos los canales entre dos momentos con sonido: el reloj del Mac y el de la consola no van a
+      // la par y el sistema rellena con ceros (de 8 en 8 muestras).
+      var nulo = true
+      for c in 0..<nCanales where m[f * nCanales + c] != 0 { nulo = false; break }
+      if nulo { ceros += 1 } else { if ceros >= 4 && ceros < Int(frec) && ceros < i { silencios += 1; if trozos.count < 200_000 { trozos.append([inicio + f - ceros, ceros, 1]) } }; ceros = 0 }
+      for (j, d) in anillos.enumerated() {
+        var igual = i >= d, suena = 0
+        if igual {
+          let v = ((i - d) % largo) * nCanales
+          for c in 0..<nCanales { let x = m[f * nCanales + c]; if x != h[v + c] { igual = false; break }; if x != 0 { suena += 1 } }
+        }
+        if igual && suena > 0 { racha[j] += 1; peso[j] += suena >= 6 ? suena : 0 } else if racha[j] > 0 { cerrarRacha(j, inicio + f) }
+      }
+      for c in 0..<nCanales { h[fila + c] = m[f * nCanales + c] }
+    }
+  } }
+  total += n
+}
 
 func terminar(_ motivo: String) { // en la cola de escritura
   if terminado { return }
@@ -102,7 +158,7 @@ func terminar(_ motivo: String) { // en la cola de escritura
   if let proc { AudioDeviceStop(dev, proc) }
   var err = ""
   for w in wavs { do { try w.volcar(cerrar: true) } catch { err = error.localizedDescription } }
-  var o: [String: Any] = ["fin": motivo, "segundos": Double(frames) / frec, "huecos": huecos, "perdidas": perdidas, "saturadas": saturadas, "picos": picoTotal.map { Double($0) }]
+  var o: [String: Any] = ["fin": motivo, "segundos": Double(frames) / frec, "huecos": huecos, "perdidas": perdidas, "silencios": silencios, "viejos": viejos, "viejas": viejas, "trozos": trozos, "saturadas": saturadas, "picos": picoTotal.map { Double($0) }]
   if !err.isEmpty { o["error"] = "disco"; o["texto"] = err }
   di(o)
   exit(motivo == "ok" && err.isEmpty ? 0 : 3)
@@ -124,6 +180,7 @@ func procesar(_ m: [Float], _ n: Int, _ tiempo: Double) {
   esperado = tiempo + Double(n)
   var usar = n
   if limite > 0 { usar = min(n, max(0, Int(limite * frec) - frames)) }
+  buscarViejos(m, usar, frames)
   for (i, p) in pistas.enumerated() {
     var mx: Float = 0, k = p.canal - 1
     for _ in 0..<usar { let x = m[k]; k += nCanales; añadir(i, x); let a = abs(x); if a > mx { mx = a }; if a >= 0.9999 { saturadas[i] += 1 } }
@@ -141,7 +198,9 @@ if simulado {
   r.setEventHandler {
     let n = 960; var m = [Float](repeating: 0, count: n * 18)
     for f in 0..<n {
-      let fase: Double = 2.0 * Double.pi * 100.0 * Double(muestra + f) / 48000.0
+      // Cada segundo, desde el tercero, el final de un bloque llega con audio de hace un anillo.
+      let viejo = muestra > 144_000 && (muestra / n) % 50 == 7 && f >= n - 300 && ProcessInfo.processInfo.environment["SIN_FALLOS"] == nil
+      let fase: Double = 2.0 * Double.pi * 100.37 * Double(muestra + f - (viejo ? 12000 : 0)) / 48000.0
       for c in 0..<18 { let y: Double = sin(fase * Double(c + 1)); m[f * 18 + c] = Float(y * 0.5) }
     }
     let t = Double(muestra); muestra += n
@@ -150,7 +209,7 @@ if simulado {
   }
   r.resume()
 }
-let e1 = simulado ? noErr : AudioDeviceCreateIOProcIDWithBlock(&proc, dev, audio) { _, entrada, t, _, _ in
+let e1 = simulado ? noErr : AudioDeviceCreateIOProcIDWithBlock(&proc, dev, nil) { _, entrada, t, _, _ in
   let bs = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: entrada))
   guard let b0 = bs.first, b0.mNumberChannels > 0 else { return }
   let n = Int(b0.mDataByteSize) / 4 / Int(b0.mNumberChannels)
@@ -167,7 +226,7 @@ let e1 = simulado ? noErr : AudioDeviceCreateIOProcIDWithBlock(&proc, dev, audio
   escritura.async { procesar(m, n, tiempo) }
 }
 guard e1 == noErr, simulado || AudioDeviceStart(dev, proc) == noErr else { fallo("inicio", "no se pudo abrir \(nombre(dev))") }
-di(["inicio": simulado ? "SIMULADO" : nombre(dev), "canales": nCanales, "frecuencia": frec])
+di(["inicio": simulado ? "SIMULADO" : nombre(dev), "canales": nCanales, "frecuencia": frec, "bloque": bloque, "anillos": anillos])
 
 // ---- Una vez por segundo: a disco y estado
 let reloj = DispatchSource.makeTimerSource(queue: escritura)
@@ -175,7 +234,7 @@ reloj.schedule(deadline: .now() + 1, repeating: 1)
 reloj.setEventHandler {
   do { for w in wavs { try w.volcar() } } catch { terminar("disco"); return }
   let libre = (try? carpeta.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? 0
-  di(["t": Double(frames) / frec, "pico": pico.map { Double($0) }, "huecos": huecos, "libre": libre])
+  di(["t": Double(frames) / frec, "pico": pico.map { Double($0) }, "huecos": huecos + viejos + silencios, "libre": libre])
   pico = [Float](repeating: 0, count: pistas.count)
   if Date().timeIntervalSince(ultimo) > 4 { terminar("sin audio") } // cable USB o consola desconectados
   else if libre > 0 && libre < 1_000_000_000 { terminar("disco lleno") }

@@ -230,10 +230,11 @@ const mismaRed = (a, b, mask) => ((num(a) & num(mask)) >>> 0) === ((num(b) & num
 // ---------------------------------------------------------------- HTTP con el servidor de prueba
 let PUERTO_WEB = 0;
 const PIN = String(100000 + Math.floor(Math.random() * 900000));
+const DISP = require('node:crypto').randomBytes(16).toString('hex'); // el «móvil» con el que se hacen las pruebas de músico
 function api(metodo, ruta, cuerpo, { pin = false, puerto = PUERTO_WEB, timeout = 6000 } = {}) {
   return new Promise((ok) => {
     const datos = cuerpo === undefined ? null : Buffer.from(JSON.stringify(cuerpo));
-    const headers = { ...(datos ? { 'Content-Type': 'application/json', 'Content-Length': datos.length } : {}), ...(pin ? { 'X-Pin': PIN } : {}) };
+    const headers = { ...(datos ? { 'Content-Type': 'application/json', 'Content-Length': datos.length } : {}), ...(pin ? { 'X-Pin': PIN } : {}), 'X-Disp': DISP };
     const req = http.request({ host: '127.0.0.1', port: puerto, path: ruta, method: metodo, timeout, headers }, (r) => {
       let s = '';
       r.on('data', (d) => (s += d));
@@ -347,7 +348,8 @@ async function buscarConsola() {
   crudo.interfaces = ifs.map((i) => ({ nombre: i.nombre, ip: i.address, mascara: i.netmask }));
   info('Redes de este equipo: ' + (ifs.map((i) => `${i.nombre} ${i.address}`).join(' · ') || 'ninguna'));
   sock.setBroadcast(true);
-  const destinos = new Set([...broadcasts(), '192.168.1.1', ...(ARGS.ip ? [ARGS.ip] : [])]);
+  // Con --ip solo se pregunta a esa: nunca se prueba (ni se cambia) otra consola de la red.
+  const destinos = new Set(ARGS.ip ? [ARGS.ip] : [...broadcasts(), '192.168.1.1']);
   // Hasta ~10 s: la primera vez macOS puede preguntar si se permite el acceso a la red local.
   for (let k = 0; k < 12 && !encontradas.size; k++) {
     if (k === 3) info('Buscando la consola… (si macOS pregunta por el acceso a la red local, pulsa Permitir)');
@@ -355,11 +357,11 @@ async function buscarConsola() {
     await esperar(800);
   }
   if (!encontradas.size) {
-    res('fallo', 'No responde ninguna XR18.');
+    res('fallo', ARGS.ip ? `No responde ninguna XR18 en ${ARGS.ip}.` : 'No responde ninguna XR18.');
     diagnosticoRed();
     return false;
   }
-  IP = ARGS.ip && encontradas.has(ARGS.ip) ? ARGS.ip : [...encontradas.keys()][0];
+  IP = [...encontradas.keys()][0];
   if (encontradas.size > 1) res('aviso', `Responden ${encontradas.size} consolas: ${[...encontradas.keys()].join(', ')}. Uso ${IP} (elige otra con --ip).`);
   const [, nombre, modelo, fw] = encontradas.get(IP);
   crudo.consola = { ip: IP, nombre, modelo, firmware: fw };
@@ -648,7 +650,8 @@ async function arrancarServidor() {
 
   // Estado completo: el que llega al abrir la vista del técnico.
   let init = null;
-  cerrarSse = sse('/api/events?tecnico=1&cid=pruebaauto', (ev, d) => {
+  const clave = (await api('POST', '/api/login', {}, { pin: true })).json?.k || '';
+  cerrarSse = sse(`/api/events?tecnico=1&cid=pruebaauto&k=${clave}`, (ev, d) => {
     if (ev === 'init') { init = d; estadoApp = { ...d.state }; if (d.config?.ocultos) vistaApp = { mezclas: d.config.mezclas, ocultos: d.config.ocultos }; }
     if (ev === 'vista') vistaApp = d;
     if (ev === 'update') { eventos.update++; Object.assign(estadoApp, d); }
@@ -694,7 +697,7 @@ async function arrancarServidor() {
   const sinPin = await api('POST', '/api/set', { addr: '/headamp/01/gain', value: V0['/headamp/01/gain'] ?? 0.5 });
   const malPin = await api('POST', '/api/login', {}, { pin: false });
   const conPin = await api('POST', '/api/login', {}, { pin: true });
-  const ok = sinPin.status === 403 && malPin.status === 403 && conPin.status === 204;
+  const ok = sinPin.status === 403 && malPin.status === 403 && conPin.status === 200 && !!conPin.json?.k;
   res(ok ? 'ok' : 'fallo', `Permisos: músico sin PIN no puede tocar ganancias (${sinPin.status}), login sin PIN ${malPin.status}, con PIN ${conPin.status}.`);
   return true;
 }
@@ -882,6 +885,13 @@ async function escriturasApp() {
   const M = (cfg.mezclas || [1])[0] || 1;
   const envio = `/rtn/aux/mix/${pad2(M)}/level`;
   const fila = [];
+  // Cada móvil solo mueve la mezcla que ha elegido: antes de elegirla, no puede.
+  if (V0[envio] !== undefined) {
+    const antes = await api('POST', '/api/set', { addr: envio, value: V0[envio] });
+    fila.push(['envío sin haber elegido mezcla (prohibido)', antes.status === 403, `${antes.status}`]);
+  }
+  const elige = await api('POST', '/api/mezcla', { accion: 'elegir', mix: M });
+  fila.push([`elegir la mezcla ${M}`, elige.status === 200 && elige.json?.ok !== false, `${elige.status}`]);
   if (V0[envio] !== undefined) {
     const nuevo = Math.round((V0[envio] + 0.01 <= 1 ? V0[envio] + 0.01 : V0[envio] - 0.01) * 10000) / 10000;
     apuntar(envio);
@@ -932,6 +942,7 @@ async function vistaMusicos() {
     return { st: r.status, cambio };
   };
   const filas = [];
+  await api('POST', '/api/mezcla', { accion: 'elegir', mix: M });
   const sinPin = await api('POST', '/api/vista', { bus: M, ocultos: [...inicial, 'aux'] });
   filas.push(['cambiar la vista sin PIN (prohibido)', sinPin.status === 403, sinPin.status]);
 

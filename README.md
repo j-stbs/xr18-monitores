@@ -3,20 +3,21 @@
 Web para la Behringer XR18 con dos modos:
 
 - **Músicos** (`http://IP:8080`): cada uno ajusta **solo su propia mezcla de in-ears** desde el móvil.
-  No pueden tocar el PA, los nombres ni la mezcla de otro: el servidor bloquea cualquier otro cambio.
+  No pueden tocar el PA, los nombres, el procesado ni la mezcla de otro: el servidor bloquea cualquier otro cambio.
+  Cada mezcla queda unida al móvil que la eligió; para entrar en una ocupada hay que pedir permiso.
 - **Técnico** (`http://IP:8080/tecnico`, con PIN): control completo, como la MIX-APP pero desde el navegador.
 
 El servidor cuenta como **un solo cliente** para la consola, se conecte quien se conecte.
 
-**Manual de uso con video de introducción:** https://j-stbs.github.io/xr18-monitores-manual/
+**Página con demo y video:** https://j-stbs.github.io/xr18-monitores-manual/ · **Manual:** https://j-stbs.github.io/xr18-monitores-manual/manual.html · **English:** https://j-stbs.github.io/xr18-monitores-manual/en/
 
 ## Uso rápido
 
 | Quién | Qué hace |
 |---|---|
-| **Quien instala** (una vez) | Descarga `XR18Web-Windows-….zip` de *Releases*, lo descomprime y ejecuta **Instalar.cmd**. Pregunta PIN, nombre en la red y token de GitHub. |
+| **Quien instala** (una vez) | Descarga `XR18Web-Windows-….zip` de *Releases*, lo descomprime y ejecuta **Instalar.cmd**. Pregunta el PIN y el nombre en la red. |
 | **El día del servicio** | Enciende la XR18 y el PC. El servidor arranca solo. En la vista del servidor (acceso del escritorio), *Consola* debe decir **Conectada**. |
-| **Músicos** | Se conectan a la Wi-Fi de la consola y abren `mezcla.local/` (o la IP, o el QR). Eligen su mezcla y **arrastran** los faders. ★ fija sus canales arriba. |
+| **Músicos** | Se conectan a la misma Wi-Fi que el PC y abren `mezcla.local/` (o la IP, o el QR). Eligen su mezcla y **arrastran** los faders. ★ fija sus canales arriba, ↶ deshace y *Mi mezcla* guarda y carga. |
 | **Técnico** | `mezcla.local/tecnico` + PIN. Capas LR / Mezclas / FX, páginas de canales y editor de canal (toca el nombre). En *Herramientas*: mensajes, dispositivos, ganancia, historial, escenas, grupos, salidas, efectos y ruteo. También **Acoples**. |
 | **Actualizar** | Cuando aparece «Nueva versión disponible en GitHub», pulsa *Actualizar ahora* fuera del servicio. Si la versión nueva falla, vuelve sola a la anterior. |
 
@@ -26,7 +27,7 @@ El resto de este README es la referencia técnica.
 
 1. El ordenador con Node.js tiene que estar en la misma red que la XR18. Lo ideal es un router dedicado
    conectado a la XR18 por cable: la WiFi propia de la consola puede no dejar que los móviles vean el ordenador.
-2. **Cambia el PIN** en `config.json` (`"pinTecnico"`).
+2. La primera vez se crea `config.json` con un PIN de 6 cifras al azar, que sale en la terminal. Cámbialo ahí si quieres (`"pinTecnico"`).
 3. En esta carpeta: `npm start` (mejor `caffeinate -i npm start` para que el Mac no se duerma).
 4. La terminal muestra las direcciones de músicos y técnico, y cada dispositivo que se conecta.
 
@@ -143,7 +144,8 @@ El resto de este README es la referencia técnica.
 
 ## Herramientas para el directo (técnico)
 
-En la cabecera, **Herramientas ▾** (☰ en el móvil):
+En la cabecera, **Herramientas ▾** (☰ en el móvil). El menú va por grupos: *En directo*, *Sonido*, *Consola* y *Aplicación*.
+En el móvil sale desde abajo.
 
 - **Mensajes a músicos**: texto libre o frases rápidas ("Siguiente canción"…), para todos, una mezcla o un
   dispositivo. Al músico le aparece a pantalla completa hasta que pulsa *Entendido*; el técnico ve quién lo vio.
@@ -157,10 +159,16 @@ En la cabecera, **Herramientas ▾** (☰ en el móvil):
 - **Ruteo** (como In/Out de X AIR Edit), con pestañas:
   - *Entradas*: de qué entrada toma cada canal (`/ch/NN/config/insrc`), o si toma un retorno USB (`preamp/rtnsw` y
     `config/rtnsrc`). Pregunta antes de cambiar un canal con señal.
-  - *USB*: qué manda la consola al ordenador por los 18 canales USB (`/routing/usb`), con un preajuste para grabar.
+  - *USB*: qué manda la consola al ordenador por los 18 canales USB (`/routing/usb`).
   - *Salidas Aux* (`/routing/aux`) y *Main y auriculares* (`/routing/main`).
   - Las direcciones vienen de la documentación de la comunidad: `npm run probar` las lee y las comprueba
     (apartados 3b y 8a). Los retornos USB de los FX 1–4 no están en la página.
+- **Grabar por USB**: elige *Después de la EQ* o *Sin procesar* y pulsa **Grabar**. Si el servidor está en un Mac conectado a la
+  consola por USB, prepara la consola (canales 1–16 en USB 1–16 y Main L/R en 17/18), graba un WAV por canal en
+  `grabaciones/`, devuelve el ruteo USB y hace una copia sin chasquidos (`POST /api/grabar`, módulo `grabador.js`). Mientras
+  graba, la cabecera muestra el tiempo. El servidor se tiene que lanzar desde una app con permiso de micrófono (Terminal).
+  Para grabar con otro programa u ordenador hay cinco pasos plegables; el ruteo anterior se guarda y sobrevive a un
+  reinicio (`POST /api/grabarusb`).
 - **Ruteo → Ultranet (DN4816-O)**: qué sale por cada una de las 16 salidas Ultranet (`/routing/p16/01–16/src` y `/pos`), con
   el nivel de cada salida (`/meters/5`) y un preajuste para in-ears (Mezclas 1–6 en 1–6, Main L/R en 7–8). Con una
   Midas DN4816-O son 16 salidas XLR. No añade mezclas. La tabla de fuentes está en `public/ultranet.js` y
@@ -259,6 +267,25 @@ estrecha de la XR18) en la **EQ de 6 bandas de esa salida**. Un par de mezclas e
 - Si alguien abre el RTA en la MIX-APP o en X AIR Edit mientras el detector está activo, los dos se
   pelean por la fuente del RTA: mejor no usarlo a la vez.
 
+## Seguridad
+
+Pensado para una red local de confianza, sin publicarlo en internet: el tráfico va por HTTP, sin cifrar.
+
+- **PIN**: tras 5 PIN distintos equivocados desde un equipo, espera de 30 s que se dobla hasta 15 min; hay también un tope para toda la red.
+- **Mezclas**: cada navegador tiene una clave propia (cabecera `X-Disp`); el servidor guarda solo su huella y la mezcla que eligió. Caduca a las 12 h sin conectarse. Se quita en *Herramientas → Dispositivos*.
+- **Otras páginas web** abiertas en un equipo de la red no pueden mandar órdenes: solo se aceptan peticiones JSON del mismo origen y con un `Host` conocido (`hostsPermitidos`).
+- El canal en vivo del técnico (dispositivos, historial, grabación) pide una clave que solo se da con el PIN.
+- `config.json` y `datos.json` se guardan solo para el usuario que ejecuta el servidor (0600), y están en `.gitignore`.
+
+Para avisar de un fallo de seguridad, abre una incidencia sin los detalles y te diremos por dónde contarlos en privado.
+
+## Idiomas
+
+La interfaz está escrita en español. `public/idioma.js` la traduce al inglés en el navegador con `public/idioma-en.js`:
+texto en español → texto en inglés, con `{}` para un valor que se deja igual y `{*}` para uno que también se traduce.
+Usa el idioma del navegador y se cambia en *Mi mezcla* o en *Herramientas*. Si añades un texto a la interfaz, añade su línea ahí.
+Los nombres de canales, mezclas, grupos y escenas no se traducen.
+
 ## config.json
 
 | Clave | Qué hace |
@@ -269,7 +296,8 @@ estrecha de la XR18) en la **EQ de 6 bandas de esa salida**. Un par de mezclas e
 | `canalesOcultos` | Tiras que no ve ningún músico al empezar: `"ch09"`, `"aux"`, `"fx3"`… Igual que `mezclas`: después se decide por mezcla desde el modo técnico |
 | `permitirVolumenGeneral` | `false` para que los músicos no muevan el volumen general de su bus |
 | `estereo` | `false` (por defecto): mono. `true`: buses enlazados en la consola = mezcla estéreo con panorama |
-| `pinTecnico` | PIN del modo técnico. Vacío = modo técnico desactivado |
+| `pinTecnico` | PIN del modo técnico. Vacío = modo técnico desactivado (al crear `config.json` se pone uno al azar) |
+| `hostsPermitidos` | Otros nombres con los que se entra al servidor, por ejemplo `["monitores.lan"]`. Su nombre `.local`, `localhost` y las direcciones IP ya valen |
 | `audioUSB` | Opcional: `{"activo": true, "dispositivo": "XR18"}` para analizar por USB con ffmpeg (solo macOS) |
 | `nombreRed` | Nombre mDNS: `"mezcla"` → `http://mezcla.local`. `""` lo desactiva |
 | `github` | `"usuario/repo"` para los avisos de versión nueva (si no está en package.json) |
@@ -279,18 +307,21 @@ estrecha de la XR18) en la **EQ de 6 bandas de esa salida**. Un par de mezclas e
 
 ## Manual y video (GitHub Pages)
 
-- El manual está en `docs/index.html`, con capturas en `docs/img/`. El video se genera a partir de `docs/video/index.html`, una animación de 1920×1080
-  dirigida por el tiempo. Para verla, abre ese archivo en el navegador; `?t=40` empieza en el segundo 40.
-- Grabar por USB (macOS, sin ffmpeg): `npm run grabar`, desde Terminal, con el Mac conectado a la consola por USB y a su
-  red. Pone los canales 1–16 «después de la EQ» en USB 1–16 y Main L/R en 17/18, graba un WAV de 24 bits por canal en
-  `grabaciones/` (no se sube a git) y con Ctrl+C lo cierra y devuelve el ruteo USB que había. Opciones: `--minutos 90`,
-  `--canales 3-11,main`, `--configurar` (solo preparar la consola, para grabar con otro programa), `--restaurar`,
-  `--dejar`, `--sin-consola`, `--ip`. Unos 9 GB por hora con los 18 canales. La primera vez macOS pide permiso de micrófono.
+- La portada (`docs/index.html`) presenta las mezclas individuales, con una demo que sintetiza su música en `docs/demo-audio.js`.
+  El manual está en `docs/manual.html`, con capturas en `docs/img/`. La versión en inglés está en `docs/en/`.
+  El video sale de `docs/video/index.html` y `escena.js`: una escena 3D (three.js) de 1920×1080 dirigida por el tiempo.
+  Con `?lang=en`, en inglés; con `?t=40`, el instante 40.
+- Grabar por USB sin abrir la app (macOS, sin ffmpeg): `npm run grabar`, desde Terminal, con el Mac conectado a la consola por
+  USB y a su red. Termina con Ctrl+C. Opciones: `--minutos 90`, `--sin-procesar` (sin EQ), `--canales 3-11,main`,
+  `--configurar` (solo preparar la consola), `--restaurar`, `--dejar`, `--sin-consola`, `--sin-reparar`, `--ip`. Unos 9 GB por
+  hora con los 18 canales, y otro tanto la copia sin chasquidos.
+- Chasquidos en las grabaciones USB: `npm run reparar -- grabaciones/<carpeta>` crea «… reparada» sin tocar la original.
+  Quita los silencios de 8 muestras que se intercalan cuando los relojes del Mac y la consola no van a la par, y rellena los
+  trozos en los que quedó audio de 250 ms antes. La copia queda unos segundos por hora más corta: tenlo en cuenta con vídeo.
 - Regenerar el video: `node herramientas/grabar-video.mjs` (macOS + Google Chrome; codifica con AVFoundation, sin ffmpeg).
-  La banda sonora la sintetiza `herramientas/musica-video.mjs` (órgano de tubos con un ostinato minimalista y un crescendo, de estilo cinematográfico; acordes alineados con las escenas) y se une al video con `herramientas/unir-audio.swift`.
-  Con instantes (`node herramientas/grabar-video.mjs 3 20 47`) solo saca fotogramas PNG en `dist/video-revision/` para revisar.
-- Este repositorio es privado y el plan gratuito de GitHub no publica Pages desde repositorios privados. Por eso el manual
-  se publica en el repositorio público `j-stbs/xr18-monitores-manual` con `sh herramientas/publicar-manual.sh`.
+  La banda sonora la sintetiza `herramientas/musica-video.mjs` (electrónica, 120 pulsaciones por minuto; los cortes de cámara caen a tiempo) y se une al video con `herramientas/unir-audio.swift`.
+  Con instantes (`node herramientas/grabar-video.mjs 3 20 47`) solo saca fotogramas JPG en `dist/video-revision/` para revisar.
+- La página se publica aparte, porque el plan gratuito de GitHub no permite Pages en repositorios privados: `docs/` se copia en el repositorio público `j-stbs/xr18-monitores-manual` con `sh herramientas/publicar-manual.sh`.
   Ese repositorio solo contiene `docs/`.
 - `docs/` está marcado `export-ignore`: no viaja en los ZIP de las versiones ni en las actualizaciones.
 
