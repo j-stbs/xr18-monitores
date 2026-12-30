@@ -556,6 +556,7 @@ async function medidores() {
 
 // ---------------------------------------------------------------- 4. La app con la consola
 let estadoApp = {};
+let vistaApp = null; // qué mezclas se ofrecen y qué tiras ve cada una (lo manda el servidor)
 const eventos = { update: 0, asistente: [], acoples: [], analisis: 0 };
 let cerrarSse = null;
 
@@ -604,7 +605,8 @@ async function arrancarServidor() {
   // Estado completo: el que llega al abrir la vista del técnico.
   let init = null;
   cerrarSse = sse('/api/events?tecnico=1&cid=pruebaauto', (ev, d) => {
-    if (ev === 'init') { init = d; estadoApp = { ...d.state }; }
+    if (ev === 'init') { init = d; estadoApp = { ...d.state }; if (d.config?.ocultos) vistaApp = { mezclas: d.config.mezclas, ocultos: d.config.ocultos }; }
+    if (ev === 'vista') vistaApp = d;
     if (ev === 'update') { eventos.update++; Object.assign(estadoApp, d); }
     if (ev === 'asistente') eventos.asistente.push(d);
     if (ev === 'acoples') eventos.acoples.push(d);
@@ -802,6 +804,101 @@ async function escriturasApp() {
   res(malM.length ? 'fallo' : 'ok', 'Músico sin PIN: ' + fila.map((f) => `${f[0]} ${f[1] ? 'bien' : 'MAL'} (${f[2]})`).join(' · '));
 }
 
+// ---------------------------------------------------------------- 5b. Qué ve cada músico
+// Solo permisos del servidor: ocultar una tira o dejar de ofrecer una mezcla y comprobar que el músico ya no
+// puede mover esos envíos. Lo prohibido no debe llegar a la consola; lo permitido se deshace al momento.
+async function vistaMusicos() {
+  seccion('5b', 'Qué ve cada músico (permisos; no suena nada)');
+  if (!vistaApp) { res('fallo', 'El servidor no mandó qué ve cada músico (evento init sin «ocultos»).'); return; }
+  const M = vistaApp.mezclas[0];
+  if (!M) { res('omitido', 'No hay ninguna mezcla ofrecida a los músicos: no se puede probar.'); return; }
+  const envio = `/rtn/aux/mix/${pad2(M)}/level`, maestro = `/bus/${M}/mix/fader`;
+  if (V0[envio] === undefined) { res('omitido', `La consola no respondió ${envio}.`); return; }
+  const inicial = [...(vistaApp.ocultos?.[M] || [])];
+  const otro = (v) => Math.round((v + 0.01 <= 1 ? v + 0.01 : v - 0.01) * 10000) / 10000;
+  const esperarVista = async (cond) => { const t0 = Date.now(); while (Date.now() - t0 < 2500 && !cond()) await esperar(50); return cond(); };
+  // El músico (sin PIN) intenta mover addr: devuelve el código y si la consola cambió (y lo deshace).
+  const musico = async (addr) => {
+    apuntar(addr);
+    const r = await api('POST', '/api/set', { addr, value: otro(V0[addr]) });
+    await esperar(150);
+    const a = await leer(addr);
+    const cambio = !!a && !iguales(a.value, V0[addr], 0.002);
+    if (cambio) { escribir(addr, V0[addr]); await esperar(60); }
+    return { st: r.status, cambio };
+  };
+  const filas = [];
+  const sinPin = await api('POST', '/api/vista', { bus: M, ocultos: [...inicial, 'aux'] });
+  filas.push(['cambiar la vista sin PIN (prohibido)', sinPin.status === 403, sinPin.status]);
+
+  const r1 = await api('POST', '/api/vista', { bus: M, ocultos: [...new Set([...inicial, 'aux'])] }, { pin: true });
+  const aviso1 = await esperarVista(() => vistaApp.ocultos?.[M]?.includes('aux'));
+  filas.push([`ocultar Aux en la mezcla ${M}`, r1.status === 204 && aviso1, `${r1.status}${aviso1 ? ', aviso en vivo' : ', SIN aviso en vivo'}`]);
+  const m1 = await musico(envio);
+  filas.push(['el músico mueve el Aux oculto (prohibido)', m1.st === 403 && !m1.cambio, `${m1.st}${m1.cambio ? ', ¡la consola cambió!' : ''}`]);
+
+  const r2 = await api('POST', '/api/vista', { bus: M, ocultos: inicial.filter((x) => x !== 'aux') }, { pin: true });
+  await esperarVista(() => !vistaApp.ocultos?.[M]?.includes('aux'));
+  const m2 = await musico(envio);
+  filas.push(['el músico mueve el Aux visible', r2.status === 204 && m2.st === 204 && m2.cambio, `${m2.st}${m2.cambio ? '' : ', la consola no cambió'}`]);
+
+  const r3 = await api('POST', '/api/vista', { bus: M, ofrecida: false }, { pin: true });
+  const aviso3 = await esperarVista(() => !vistaApp.mezclas.includes(M));
+  const m3 = await musico(envio);
+  const m4 = V0[maestro] !== undefined ? await musico(maestro) : { st: 403, cambio: false };
+  filas.push([`mezcla ${M} sin ofrecer: envío y volumen general (prohibidos)`, r3.status === 204 && aviso3 && m3.st === 403 && m4.st === 403 && !m3.cambio && !m4.cambio, `${m3.st} / ${m4.st}`]);
+
+  await api('POST', '/api/vista', { bus: M, ofrecida: true, ocultos: inicial }, { pin: true });
+  const vuelta = await esperarVista(() => vistaApp.mezclas.includes(M) && JSON.stringify(vistaApp.ocultos?.[M] || []) === JSON.stringify(inicial));
+  filas.push(['la vista quedó como estaba', vuelta, vuelta ? 'sí' : 'no']);
+  crudo.vista = filas;
+  const mal = filas.filter((f) => !f[1]);
+  res(mal.length ? 'fallo' : 'ok', `Qué ve cada músico: ${filas.length - mal.length} de ${filas.length} comprobaciones bien.`, filas.map((f) => `${f[1] ? 'bien' : 'MAL '} · ${f[0]} (${f[2]})`));
+}
+
+// ---------------------------------------------------------------- 5c. Copiar ajustes entre canales
+// Como «Copiar a…» con paso alto, EQ y compresor: del canal más distinto al canal en silencio, y Deshacer.
+async function copiarAjustes() {
+  seccion('5c', 'Copiar ajustes a otro canal (al canal en silencio; se deshace)');
+  if (!TC) { res('omitido', 'Sin canal en silencio: no se probó copiar ajustes.'); return; }
+  const RE = [/\/preamp\/hp[a-z]*$/, /\/eq\/(on|[1-4]\/[a-z]+)$/, /\/dyn\/([a-z]+|filter\/(on|type|f))$/];
+  const dst = '/ch/' + pad2(TC);
+  const plan = (c) => {
+    const src = '/ch/' + pad2(c);
+    return Object.keys(estadoApp).filter((a) => a.startsWith(src + '/') && RE.some((re) => re.test(a)))
+      .map((a) => ({ addr: dst + a.slice(src.length), value: estadoApp[a] }))
+      .filter((x) => V0[x.addr] !== undefined && typeof x.value === 'number');
+  };
+  let mejor = null;
+  for (let c = 1; c <= 16; c++) {
+    if (c === TC) continue;
+    const p = plan(c), dif = p.filter((x) => !iguales(x.value, V0[x.addr], 0.002)).length;
+    if (!mejor || dif > mejor.dif) mejor = { c, p, dif };
+  }
+  const { c, p, dif } = mejor;
+  if (!p.length) { res('fallo', 'No hay parámetros de paso alto, EQ ni compresor que copiar (¿la app no los leyó?).'); return; }
+  info(`Del canal ${c} al canal ${TC}: ${p.length} parámetros, ${dif} distintos de los que tenía.`);
+  for (const x of p) apuntar(x.addr);
+  const r = await api('POST', '/api/aplicar', { canal: TC, cambios: p }, { pin: true });
+  if (r.status !== 204) { res('fallo', `La app rechazó la copia (${r.status}) de ${p.length} parámetros.`); return; }
+  await esperar(500);
+  await leerLista(p.map((x) => x.addr));
+  const mal1 = p.filter((x) => !iguales(V[x.addr], x.value, 0.002));
+  res(mal1.length ? 'fallo' : dif ? 'ok' : 'aviso', dif
+    ? `Copia: ${p.length - mal1.length} de ${p.length} parámetros del canal ${TC} quedaron como el canal ${c}.`
+    : `Todos los canales tienen el mismo paso alto, EQ y compresor que el ${TC}: solo se comprobó que la copia se acepta.`,
+  mal1.slice(0, 8).map((x) => `${x.addr}: ${fmt(V[x.addr])} (se copió ${fmt(x.value)})`));
+  const d = await api('POST', '/api/deshacer', { canal: TC }, { pin: true });
+  await esperar(500);
+  await leerLista(p.map((x) => x.addr));
+  const mal2 = p.filter((x) => !iguales(V[x.addr], V0[x.addr], 0.002));
+  crudo.copia = { de: c, a: TC, parametros: p.length, distintos: dif, malCopia: mal1.map((x) => x.addr), malDeshacer: mal2.map((x) => x.addr) };
+  res(d.status === 204 && !mal2.length ? 'ok' : 'fallo', `Deshacer la copia (${d.status}): ${p.length - mal2.length} de ${p.length} parámetros volvieron a su valor.`,
+    mal2.slice(0, 8).map((x) => `${x.addr}: ${fmt(V[x.addr])} (era ${fmt(V0[x.addr])})`));
+  for (const x of mal2) escribir(x.addr, V0[x.addr]);
+  await esperar(200);
+}
+
 // ---------------------------------------------------------------- 6. Escenas
 async function escenas() {
   seccion(6, 'Escenas: guardar y cargar por UDP');
@@ -863,6 +960,21 @@ async function analizador() {
     else if (fin.estado === 'error') res('aviso', `Asistente con ${S.nombre}: ${fin.error}`);
     else res('ok', `Asistente con ${S.nombre}: propone ${fin.cambios.length} cambios (no se aplican).`, fin.notas);
     info(`Espectros recibidos por la vista del técnico: ${eventos.analisis}.`);
+    // Perfiles de instrumentos: uno de golpes (con puerta) y uno sostenido. Solo se proponen, no se aplican.
+    for (const perfil of ['bombo', 'bajo']) {
+      eventos.asistente = [];
+      let ri = null;
+      for (let k = 0; k < 10; k++) { ri = await api('POST', '/api/asistente', { canal: S.canal, perfil, segundos: 5 }, { pin: true }); if (ri.status !== 409) break; await esperar(500); }
+      let fi = null;
+      const t1 = Date.now();
+      while (ri.status === 204 && Date.now() - t1 < 15000 && !fi) { fi = eventos.asistente.find((x) => x.estado === 'listo' || x.estado === 'error'); await esperar(200); }
+      (crudo.perfiles ||= {})[perfil] = fi;
+      if (!fi) { res('fallo', `Perfil «${perfil}»: el asistente no terminó (${ri.status}).`); continue; }
+      if (fi.estado === 'error') { res('aviso', `Perfil «${perfil}» con ${S.nombre}: ${fi.error}`); continue; }
+      const tiene = (re) => fi.cambios.some((x) => re.test(x.addr));
+      const partes = [tiene(/\/preamp\/hpf$/) && 'paso alto', tiene(/\/eq\/[1-4]\//) && 'bandas de EQ', tiene(/\/dyn\/thr$/) && 'compresor', tiene(/\/gate\/on$/) && 'puerta'].filter(Boolean);
+      res(tiene(/\/preamp\/hpf$/) ? 'ok' : 'fallo', `Perfil ${fi.perfil} con ${S.nombre} (música, no el instrumento): ${fi.cambios.length} cambios propuestos (${partes.join(', ') || 'ninguno'}); no se aplican.`, fi.notas);
+    }
   } else res('omitido', 'Asistente: hace falta señal en un canal 1-16.');
 
   // Detector de acoples en modo manual (solo propone): ¿recorre todas las salidas con el RTA?
@@ -1234,7 +1346,7 @@ async function main() {
     out('    enviada al Main y a las mezclas. Se oirán cortes y cambios de volumen cortos.');
     out('  · Cierra el servidor normal de la app, X AIR Edit y la MIX-APP (o no toques nada).');
     out('  · Si macOS pregunta si "node" puede aceptar conexiones entrantes, pulsa Permitir.');
-    out('  · Dura unos 4 minutos. Si la cortas con Ctrl+C, la consola se deja como estaba.');
+    out('  · Dura unos 5 minutos. Si la cortas con Ctrl+C, la consola se deja como estaba.');
     const r = await preguntar('\n¿Hago también las pruebas completas? [s/N] ');
     completo = ['s', 'si', 'sí'].includes(r);
   }
@@ -1247,6 +1359,8 @@ async function main() {
   const servidorOk = await arrancarServidor();
   if (completo && servidorOk) {
     await escriturasApp();
+    await vistaMusicos();
+    await copiarAjustes();
     await escenas();
     await analizador();
   }

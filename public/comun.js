@@ -114,6 +114,8 @@ window.XR = (() => {
     es.addEventListener('historial', (e) => { S.historial = JSON.parse(e.data); emit('historial'); });
     es.addEventListener('actualizacion', (e) => { S.actualizacion = JSON.parse(e.data); emit('actualizacion'); });
     es.addEventListener('mutenombres', (e) => { S.muteNombres = JSON.parse(e.data); emit('structure'); });
+    // El técnico cambió qué mezclas se ofrecen o qué tiras ve cada una.
+    es.addEventListener('vista', (e) => { const v = JSON.parse(e.data); if (S.cfg) Object.assign(S.cfg, v); emit('vista'); });
     es.addEventListener('status', (e) => { const d = JSON.parse(e.data); setStatus(d.connected, d.mixerName); });
     es.onerror = () => setStatus(false, '', 'Sin conexión con el servidor. Reintentando…');
   }
@@ -180,11 +182,19 @@ window.XR = (() => {
   requestAnimationFrame(pintarMedidores);
 
   // ---------- Arrastre relativo (tocar no cambia nada; hay que deslizar).
-  function bindDrag(target, addr, { axis = 'y', def = 0, pad = 16 } = {}) {
-    let start = 0, startF = 0, pid = null;
+  // doble(x, y): qué hacer con un doble toque sin arrastrar. Se detecta a mano porque «dblclick» no siempre
+  // llega en pantallas táctiles.
+  function bindDrag(target, addr, { axis = 'y', def = 0, pad = 16, doble = null } = {}) {
+    let start = 0, startF = 0, pid = null, sy0 = 0, sx0 = 0, ultimoToque = 0;
     target.addEventListener('pointerdown', (e) => {
       pid = e.pointerId; start = axis === 'y' ? e.clientY : e.clientX; startF = S.state[addr] ?? def;
+      sx0 = e.clientX; sy0 = e.clientY;
       target.setPointerCapture(pid); target.classList.add('drag'); dragging.add(addr);
+    });
+    if (doble) target.addEventListener('pointerup', (e) => {
+      if (Math.hypot(e.clientX - sx0, e.clientY - sy0) > 6) { ultimoToque = 0; return; } // fue un arrastre
+      const t = Date.now();
+      if (t - ultimoToque < 400) { ultimoToque = 0; doble(e.clientX, e.clientY); } else ultimoToque = t;
     });
     target.addEventListener('pointermove', (e) => {
       if (e.pointerId !== pid) return;
@@ -196,6 +206,38 @@ window.XR = (() => {
     target.addEventListener('pointerup', end);
     target.addEventListener('pointercancel', end);
     // Sin rueda ni gestos del trackpad: al desplazar la página con dos dedos se movían parámetros sin querer.
+  }
+
+  // Ventanita junto al dedo: «¿Llevar a 0 dB?». Se cierra sola, con Esc o tocando fuera.
+  const UNIDAD = 0.75; // 0 dB en la ley del fader de la XR18
+  let cerrarUnidad = null;
+  function pedirUnidad(addr, x, y) {
+    cerrarUnidad?.();
+    const f = S.state[addr] ?? 0;
+    if (Math.abs(toDb(f)) < 0.05) return; // ya está a 0 dB (la consola redondea a pasos de 1/1023)
+    const box = el('div', 'unidad');
+    box.setAttribute('role', 'dialog');
+    box.append(el('b', '', '¿Llevar a 0 dB?'), el('small', '', 'Ahora: ' + fmtDb(f) + ' dB'));
+    const si = el('button', 'si', 'Sí, a 0 dB'), no = el('button', '', 'Cancelar');
+    const fila = el('div');
+    fila.append(no, si);
+    box.append(fila);
+    document.body.append(box);
+    const w = box.offsetWidth, h = box.offsetHeight;
+    box.style.left = Math.max(8, Math.min(innerWidth - w - 8, x - w / 2)) + 'px';
+    box.style.top = Math.max(8, Math.min(innerHeight - h - 8, y - h - 16)) + 'px';
+    const fuera = (e) => { if (!box.contains(e.target)) cerrar(); };
+    const tecla = (e) => { if (e.key === 'Escape') cerrar(); if (e.key === 'Enter') { send(addr, UNIDAD); cerrar(); } };
+    const timer = setTimeout(() => cerrar(), 6000);
+    function cerrar() {
+      clearTimeout(timer); box.remove(); cerrarUnidad = null;
+      document.removeEventListener('pointerdown', fuera, true); document.removeEventListener('keydown', tecla, true);
+    }
+    si.onclick = () => { send(addr, UNIDAD); cerrar(); };
+    no.onclick = cerrar;
+    setTimeout(() => { document.addEventListener('pointerdown', fuera, true); document.addEventListener('keydown', tecla, true); }, 0);
+    cerrarUnidad = cerrar;
+    si.focus({ preventScroll: true });
   }
 
   // ---------- Tira vertical
@@ -220,8 +262,7 @@ window.XR = (() => {
     const pf = el('div', 'pf'), pc = el('div', 'pc');
     pan.append(pf, pc);
     pan.title = 'Panorama (doble toque: centro)';
-    pan.ondblclick = () => send(addr, 0.5);
-    bindDrag(pan, addr, { axis: 'x', def: 0.5, pad: 0 });
+    bindDrag(pan, addr, { axis: 'x', def: 0.5, pad: 0, doble: () => send(addr, 0.5) });
     watch(addr, () => {
       const p = S.state[addr] ?? 0.5;
       pf.style.left = Math.min(p, 0.5) * 100 + '%';
@@ -252,7 +293,8 @@ window.XR = (() => {
     tr.append(fill, u, cap);
     fz.append(tr);
     root.append(fz);
-    bindDrag(tr, o.addr);
+    bindDrag(tr, o.addr, { doble: (x, y) => pedirUnidad(o.addr, x, y) });
+    tr.title = 'Desliza para mover · doble toque: 0 dB';
 
     const db = el('div', 'db');
     root.append(db);
@@ -267,21 +309,22 @@ window.XR = (() => {
       root.append(el('div', 'mutetag', 'MUTE'));
       watch(o.muteAddr, () => root.classList.toggle('muted', S.state[o.muteAddr] === 0));
     }
+    // Solo encima y Mute debajo, cada uno a todo el ancho: más fáciles de acertar con el dedo.
     if ((o.muteAddr && o.muteMode === 'button') || o.soloAddr) {
-      const btns = el('div', 'btns');
-      if (o.muteAddr && o.muteMode === 'button') {
-        const m = el('button', 'mute', 'M');
-        m.title = 'Mute';
-        m.onclick = () => send(o.muteAddr, S.state[o.muteAddr] === 0 ? 1 : 0);
-        btns.append(m);
-        watch(o.muteAddr, () => m.classList.toggle('on', S.state[o.muteAddr] === 0));
-      }
+      const btns = el('div', 'btns col');
       if (o.soloAddr) {
         const s = el('button', 'solo', 'S');
         s.title = 'Solo';
         s.onclick = () => send(o.soloAddr, S.state[o.soloAddr] ? 0 : 1);
         btns.append(s);
         watch(o.soloAddr, () => s.classList.toggle('on', !!S.state[o.soloAddr]));
+      }
+      if (o.muteAddr && o.muteMode === 'button') {
+        const m = el('button', 'mute', 'M');
+        m.title = 'Mute';
+        m.onclick = () => send(o.muteAddr, S.state[o.muteAddr] === 0 ? 1 : 0);
+        btns.append(m);
+        watch(o.muteAddr, () => m.classList.toggle('on', S.state[o.muteAddr] === 0));
       }
       root.append(btns);
     }
@@ -304,7 +347,8 @@ window.XR = (() => {
     u.style.left = 'calc(14px + (100% - 28px) * 0.75)';
     tr.append(fill, u, cap);
     hz.append(tr);
-    bindDrag(tr, o.addr, { axis: 'x', pad: 28 });
+    bindDrag(tr, o.addr, { axis: 'x', pad: 28, doble: (x, y) => pedirUnidad(o.addr, x, y) });
+    tr.title = 'Desliza para mover · doble toque: 0 dB';
     if (o.meter) {
       const m = el('div', 'meter h');
       const i = el('i');
@@ -407,7 +451,8 @@ window.XR = (() => {
     function layout() {
       if (!mixer.isConnected) return;
       const narrow = innerWidth <= 600;
-      const over = !narrow && localStorage.getItem(ovKey) === '1';
+      const dosFilas = !narrow && modoCompacto() === 2; // Compacta → «2 filas»: todo en pantalla
+      const over = !narrow && (dosFilas || localStorage.getItem(ovKey) === '1');
       const cs = getComputedStyle(mixer);
       const W = mixer.clientWidth - px(cs.paddingLeft) - px(cs.paddingRight);
       const H = mixer.clientHeight - px(cs.paddingTop) - px(cs.paddingBottom);
@@ -434,7 +479,13 @@ window.XR = (() => {
         };
         const sw0 = px(getComputedStyle(document.body).getPropertyValue('--sw')) || 84;
         let best = null;
-        for (let rows = 1; rows <= 3; rows++) {
+        // «2 filas»: mitad y mitad, con las tiras tan anchas como quepan (hasta 1,5 veces lo normal).
+        const mitad = dosFilas ? Math.ceil(items.length / 2) : -1;
+        if (dosFilas) {
+          const ancho = (arr) => (W - (arr.length - 1) * GAP - arr.filter((x, i) => i > 0 && x.first).length * 8) / Math.max(1, arr.length);
+          best = { rows: 2, w: Math.floor(Math.max(24, Math.min(sw0 * 1.5, ancho(items.slice(0, mitad)), ancho(items.slice(mitad))))), h: Math.floor((H - GAP) / 2) };
+        }
+        for (let rows = 1; rows <= 3 && !dosFilas; rows++) {
           const h = (H - (rows - 1) * GAP) / rows;
           if (rows > 1 && h < 190) break;
           let lo = 24, hi = sw0;
@@ -445,7 +496,11 @@ window.XR = (() => {
         mixer.style.setProperty('--sw', best.w + 'px');
         mixer.style.setProperty('--sh', best.h + 'px');
         mixer.classList.toggle('tiny', best.w < 54);
-        for (const { it, first } of items) { it.classList.toggle('gfirst', first); mixer.append(it); }
+        items.forEach(({ it, first }, i) => {
+          if (i === mitad) mixer.append(el('div', 'brk'));
+          it.classList.toggle('gfirst', first && i !== mitad);
+          mixer.append(it);
+        });
         const t = el('span', 'pg', `${items.length} canales`);
         bar.append(t, el('span', 'grow'));
       } else {
@@ -493,6 +548,8 @@ window.XR = (() => {
           const gEl = el('section', 'grp' + (isClosed(seg.g) ? ' closed' : ''));
           if (LBL) {
             const b = el('button', 'gname', seg.g.nombre);
+            b.dataset.n = seg.g.items.length;
+            b.title = isClosed(seg.g) ? `${seg.g.nombre}: ${seg.g.items.length} plegados (toca para verlos)` : `Plegar ${seg.g.nombre}`;
             b.onclick = () => {
               const k = closedK(seg.g);
               localStorage.setItem(k, localStorage.getItem(k) === '1' ? '0' : '1');
@@ -526,7 +583,7 @@ window.XR = (() => {
         requestAnimationFrame(() => chips.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
       }
       if (opts.extra) bar.append(opts.extra);
-      if (!narrow) {
+      if (!narrow && !dosFilas) {
         const ov = el('button', 'ov' + (over ? ' on' : ''), over ? 'Páginas' : 'Todos');
         ov.title = over ? 'Volver a la vista por páginas' : 'Ver todos los canales a la vez';
         ov.onclick = () => { localStorage.setItem(ovKey, over ? '0' : '1'); relayout(); };
@@ -590,10 +647,19 @@ window.XR = (() => {
   // ---------- Botones de cabecera
   const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
+  // Tres vistas: normal → compacta (tiras más estrechas) → «2 filas» (todos los canales en pantalla, en dos filas).
+  const modoCompacto = () => Math.max(0, Math.min(2, Number(localStorage.getItem('compacta')) || 0));
   function compactButton(btn) {
-    const apply = (v) => { document.body.classList.toggle('compacta', v); btn.classList.toggle('on', v); };
-    apply(localStorage.getItem('compacta') === '1');
-    btn.onclick = () => { const v = !document.body.classList.contains('compacta'); localStorage.setItem('compacta', v ? '1' : '0'); apply(v); emit('layout'); };
+    const TXT = ['Compacta', 'Compacta', '2 filas'];
+    const TIT = ['Vista normal. Toca para tiras más estrechas', 'Vista compacta. Toca para ver todos los canales en 2 filas', 'Todos los canales en 2 filas. Toca para volver a la vista normal'];
+    const apply = (m) => {
+      document.body.classList.toggle('compacta', m > 0);
+      document.body.classList.toggle('dosfilas', m === 2);
+      btn.classList.toggle('on', m > 0);
+      btn.textContent = TXT[m]; btn.title = TIT[m];
+    };
+    apply(modoCompacto());
+    btn.onclick = () => { const m = (modoCompacto() + 1) % 3; localStorage.setItem('compacta', String(m)); apply(m); emit('layout'); };
   }
 
   let lock = null;

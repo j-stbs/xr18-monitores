@@ -82,6 +82,7 @@
         btn.onclick = () => choose(b);
         pick.append(btn);
       }
+      if (!pick.childElementCount) pick.append(el('p', 'vacio', 'Ahora no hay ninguna mezcla disponible. Pide al técnico que active la tuya.'));
       main.append(pick);
       return;
     }
@@ -99,7 +100,7 @@
         toggle: () => { const f = getFavs(); setFavs(f.includes(s.id) ? f.filter((x) => x !== s.id) : [...f, s.id]); render(); },
       },
     });
-    const hidden = S.cfg.canalesOcultos;
+    const hidden = S.cfg.ocultos?.[mix] || []; // lo decide el técnico para cada mezcla
     const mine = favs.map((id) => S.strips.find((s) => s.id === id)).filter((s) => s && !hidden.includes(s.id));
     const groups = [];
     if (mine.length) groups.push({ nombre: 'Mis canales', items: mine.map(make) });
@@ -151,6 +152,7 @@
   XR.compactButton($('btnCompact'));
   XR.fullscreenButton($('btnFs'), () => alert('En iPhone: pulsa Compartir → "Añadir a pantalla de inicio" y ábrela desde el icono para verla a pantalla completa.'));
   XR.on('structure', render);
+  XR.on('vista', render); // el técnico cambió qué mezclas se ofrecen o qué ve esta
   XR.on('status', updateHeader);
   XR.connect(false, mix);
 }

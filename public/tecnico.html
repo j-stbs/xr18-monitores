@@ -300,6 +300,8 @@
   .mglbl { font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-right: 2px;
     padding: 6px 9px; border-radius: 9px; border: 1px dashed color-mix(in srgb, var(--muted) 45%, transparent); background: transparent; }
   .mglbl:hover { color: var(--text); border-style: solid; }
+  .mglbl { display: inline-flex; align-items: center; gap: 5px; }
+  .mglbl svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
   .pagebar .mgbar button.mg { min-width: 34px; padding: 6px 10px; border-radius: 9px; font-size: 12px; font-weight: 800; color: var(--muted); max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
   .pagebar .mgbar button.mg.vacio { opacity: .45; }
   .pagebar .mgbar button.mg.on { background: var(--mute); color: #fff; opacity: 1; box-shadow: 0 0 12px color-mix(in srgb, var(--mute) 45%, transparent); }
@@ -428,6 +430,13 @@
   .ro ul { margin: 0; padding-left: 18px; font-size: 14px; display: grid; gap: 3px; }
   .ro .warn { color: var(--warn, #f5a524); }
   .fbhelp { flex: 1; }
+  .vista { border: 1px solid var(--line); border-radius: 12px; background: var(--panel2); padding: 10px 12px; margin-bottom: 10px; }
+  .vista > * + * { margin-top: 10px; }
+  .vista summary { cursor: pointer; font-size: 14px; }
+  .vista summary span { color: var(--muted); font-weight: 400; }
+  .vista.off summary span { color: var(--warn, #f5a524); }
+  .vista .miembros.apagada { opacity: .5; }
+  .novis { opacity: .45; }
   .fbhelp summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   @media (max-width: 640px) {
     .fbr { grid-template-columns: 22px minmax(0, 1fr) auto; }

@@ -89,6 +89,22 @@ try { datos = { ...datos, ...JSON.parse(fs.readFileSync(DATOS, 'utf8')) }; } cat
 datos.eqSlots ||= {};  // canal -> { activo, nombres, slots }: EQ 1 / EQ 2 por canal
 datos.muteNombres ||= ['', '', '', '']; // nombres de los 4 grupos de mute (la consola no los guarda)
 datos.muescas ||= {};  // destino ('/lr', '/bus/N', '/ch/NN') -> bandas puestas por el detector de acoples
+// Qué ve cada músico: mezclas que se ofrecen y, por mezcla, las tiras ocultas. Lo edita el técnico;
+// config.json («mezclas», «canalesOcultos») solo da los valores de partida la primera vez.
+function limpiarVista(v, previa) {
+  const ids = new Set(STRIPS.map((s) => s.id));
+  const mezclas = Array.isArray(v?.mezclas) ? [...new Set(v.mezclas.map(Number))].filter((b) => BUSES.includes(b)).sort((a, b) => a - b) : previa.mezclas;
+  const ocultos = {};
+  for (const b of BUSES) {
+    const o = v?.ocultos?.[b];
+    ocultos[b] = Array.isArray(o) ? [...new Set(o.map(String))].filter((id) => ids.has(id)) : previa.ocultos[b];
+  }
+  return { mezclas, ocultos };
+}
+datos.vista = limpiarVista(datos.vista, {
+  mezclas: config.mezclas,
+  ocultos: Object.fromEntries(BUSES.map((b) => [b, Array.isArray(config.canalesOcultos) ? config.canalesOcultos.map(String) : []])),
+});
 // Escritura atómica (temporal + renombrar): un corte de luz a mitad no deja datos.json a medias.
 // Una escritura cada vez; si se pide otra mientras tanto, se hace al terminar con los datos más recientes.
 let guardando = false, guardarOtraVez = false;
@@ -115,15 +131,26 @@ const MASTER_RE = /^\/bus\/([1-6])\/mix\/fader$/;
 const PAN_RE = [/^\/ch\/(0[1-9]|1[0-6])\/mix\/0[135]\/pan$/, /^\/rtn\/(aux|[1-4])\/mix\/0[135]\/pan$/];
 const LINK_PAIRS = ['1-2', '3-4', '5-6'];
 
+// En estéreo, un par enlazado se maneja (y se configura) desde la mezcla impar.
+const busVista = (b) => (ESTEREO && b % 2 === 0 && state[`/config/buslink/${b - 1}-${b}`] === 1 ? b - 1 : b);
+const mezclaOfrecida = (b) => datos.vista.mezclas.includes(busVista(b));
+// '/ch/03/…' → 'ch03', '/rtn/aux/…' → 'aux', '/rtn/2/…' → 'fx2'
+function tiraDe(addr) {
+  const m = addr.match(/^\/(?:ch\/(\d\d)|rtn\/(aux|[1-4]))\//);
+  return !m ? null : m[1] ? 'ch' + m[1] : m[2] === 'aux' ? 'aux' : 'fx' + m[2];
+}
+const tiraOculta = (b, id) => datos.vista.ocultos[busVista(b)]?.includes(id);
+
 function musicianCanWrite(addr) {
   if (PAN_RE.some((re) => re.test(addr))) {
     const bus = Number(addr.match(/\/mix\/0([135])\/pan$/)[1]);
-    return ESTEREO && config.mezclas.includes(bus) && state[`/config/buslink/${bus}-${bus + 1}`] === 1;
+    return ESTEREO && mezclaOfrecida(bus) && state[`/config/buslink/${bus}-${bus + 1}`] === 1 && !tiraOculta(bus, tiraDe(addr));
   }
   const m = addr.match(/\/mix\/0([1-6])\/level$/) || addr.match(MASTER_RE);
-  if (!m || !config.mezclas.includes(Number(m[1]))) return false;
+  if (!m || !mezclaOfrecida(Number(m[1]))) return false;
   if (MASTER_RE.test(addr)) return config.permitirVolumenGeneral !== false;
-  return MUSICO.some((re) => re.test(addr));
+  // Un canal oculto en esta mezcla tampoco se puede mover a mano (no es solo que no se vea).
+  return MUSICO.some((re) => re.test(addr)) && !tiraOculta(Number(m[1]), tiraDe(addr));
 }
 
 // Técnico (con PIN): mezcla, procesado, nombres y colores, ganancias, solo.
@@ -1017,7 +1044,7 @@ const PARTES = {
   efectos: 'Efectos (tipo y ajustes de FX 1-4)',
   entrada: 'Ganancia y 48V',
   ruteo: 'Ruteo Ultranet (salidas P16 / DN4816-O)',
-  app: 'Grupos y EQ 1 / EQ 2 de la app',
+  app: 'Grupos, EQ 1 / EQ 2 y qué ve cada músico (de la app)',
 };
 function parteDe(a) {
   if (/\/config\/(name|color)$/.test(a)) return 'nombres';
@@ -1038,7 +1065,7 @@ function escenaActual(nombre) {
   return {
     formato: FORMATO, version: 1, nombre: String(nombre || 'Escena').slice(0, 60), fecha: new Date().toISOString(),
     consola: mixerName || 'XR18', valores,
-    app: { grupos: datos.grupos, eqSlots: datos.eqSlots || {} },
+    app: { grupos: datos.grupos, eqSlots: datos.eqSlots || {}, vista: datos.vista },
   };
 }
 // Limpia una escena (propia o subida): solo direcciones conocidas y valores del tipo correcto.
@@ -1055,7 +1082,10 @@ function limpiarEscena(e) {
     formato: FORMATO, version: 1, nombre: String(e.nombre || 'Escena').slice(0, 60),
     fecha: typeof e.fecha === 'string' ? e.fecha.slice(0, 40) : new Date().toISOString(),
     consola: String(e.consola || '').slice(0, 40), valores,
-    app: { grupos: Array.isArray(app.grupos) ? app.grupos : null, eqSlots: app.eqSlots && typeof app.eqSlots === 'object' ? app.eqSlots : null },
+    app: {
+      grupos: Array.isArray(app.grupos) ? app.grupos : null, eqSlots: app.eqSlots && typeof app.eqSlots === 'object' ? app.eqSlots : null,
+      vista: app.vista && typeof app.vista === 'object' ? limpiarVista(app.vista, datos.vista) : null,
+    },
   };
 }
 function guardarEscena(e) {
@@ -1171,6 +1201,7 @@ function cargarEscena(e, partes) {
       for (const [ch, v] of Object.entries(e.app.eqSlots)) if (Number(ch) >= 1 && Number(ch) <= 16 && v && typeof v === 'object') datos.eqSlots[Number(ch)] = v;
       for (const [ch, v] of Object.entries(datos.eqSlots)) broadcast('eqslots', { canal: Number(ch), ...v }, true);
     }
+    if (e.app.vista) { datos.vista = limpiarVista(e.app.vista, datos.vista); broadcast('vista', datos.vista); }
   }
   guardarDatos();
   return cambios.length;
@@ -1186,7 +1217,7 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
     res.write(`event: init\ndata: ${JSON.stringify({
       config: {
-        mezclas: config.mezclas, canalesOcultos: config.canalesOcultos || [],
+        mezclas: datos.vista.mezclas, ocultos: datos.vista.ocultos,
         permitirVolumenGeneral: config.permitirVolumenGeneral !== false, estereo: ESTEREO, tecnico: !!PIN,
       },
       strips: STRIPS, meterMap: { bus: BUSES.map(BUS_METER), fxsend: FXS.map(FXSEND_METER), lr: LR_METER },
@@ -1447,6 +1478,28 @@ const server = http.createServer((req, res) => {
       datos.muteNombres = [0, 1, 2, 3].map((i) => String(b.nombres[i] || '').trim().slice(0, 16));
       guardarDatos();
       broadcast('mutenombres', datos.muteNombres);
+      res.writeHead(204).end();
+    });
+    return;
+  }
+  // Técnico: si una mezcla se ofrece a los músicos y qué tiras ve. { bus, ofrecida?, ocultos? }
+  if (url.pathname === '/api/vista' && req.method === 'POST') {
+    if (!pinOk(req)) { res.writeHead(403).end(); return; }
+    readJson(req, (b) => {
+      const bus = Number(b?.bus);
+      if (!BUSES.includes(bus)) { res.writeHead(400).end(); return; }
+      const eb = busVista(bus);
+      const v = { mezclas: [...datos.vista.mezclas], ocultos: { ...datos.vista.ocultos } };
+      if (typeof b.ofrecida === 'boolean') {
+        v.mezclas = v.mezclas.filter((x) => x !== eb);
+        if (b.ofrecida) v.mezclas.push(eb);
+      }
+      if (Array.isArray(b.ocultos)) v.ocultos[eb] = b.ocultos;
+      datos.vista = limpiarVista(v, datos.vista);
+      guardarDatos();
+      broadcast('vista', datos.vista);
+      const n = datos.vista.ocultos[eb].length;
+      console.log(`Mezcla ${eb}: ${datos.vista.mezclas.includes(eb) ? 'se ofrece' : 'no se ofrece'} a los músicos · ${STRIPS.length - n} de ${STRIPS.length} tiras visibles`);
       res.writeHead(204).end();
     });
     return;

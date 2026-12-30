@@ -107,9 +107,12 @@
   const muteName = (g) => S.muteNombres[g - 1] || String(g);
   function muteBar() {
     const bar = el('div', 'mgbar');
-    const lbl = el('button', 'mglbl', 'Mute');
+    const lbl = el('button', 'mglbl');
     lbl.type = 'button';
-    lbl.title = 'Grupos de mute: nombre y canales de cada grupo';
+    // Engranaje: deja claro que este botón configura los grupos (los de al lado los activan).
+    lbl.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Mute</span>';
+    lbl.title = 'Configurar los grupos de mute: nombre y canales de cada grupo';
+    lbl.setAttribute('aria-label', 'Configurar grupos de mute');
     lbl.onclick = () => openMute(1);
     bar.append(lbl);
     for (const g of [1, 2, 3, 4]) {
@@ -958,8 +961,7 @@
       const col = el('div', 'gq'), val = el('output'), tr = el('div', 'gt'), fill = el('i'), cap = el('b');
       tr.append(fill, cap);
       col.append(val, tr, el('span', '', etiquetas[i]));
-      XR.bindDrag(tr, a, { axis: 'y', def: 0.5, pad: 0 });
-      tr.ondblclick = () => XR.send(a, 0.5);
+      XR.bindDrag(tr, a, { axis: 'y', def: 0.5, pad: 0, doble: () => XR.send(a, 0.5) }); // doble toque: 0 dB
       tr.title = 'Arrastra arriba o abajo · doble clic: 0 dB';
       XR.watch(a, () => {
         const f = S.state[a] ?? 0.5, d = f * 30 - 15;
@@ -985,6 +987,63 @@
     const i = SALIDAS.indexOf(salidaActual);
     openSalida(SALIDAS[(i + d + SALIDAS.length) % SALIDAS.length], salidaTab);
   }
+  // Qué ve el músico de la mezcla n: si se le ofrece y qué tiras le aparecen (lo guarda el servidor, no la consola).
+  // En estéreo, un par enlazado se configura en la impar, como los envíos. «filas»: id → fila de envío, para atenuar las ocultas.
+  let vistaAbierta = false;
+  let pintaVista = null, cajaVista = null;
+  XR.on('vista', () => { if (cajaVista?.isConnected) pintaVista(); });
+  function vistaMusico(n, filas) {
+    const vb = S.cfg.estereo && linked(n) && n % 2 === 0 ? n - 1 : n;
+    const ocultos = () => S.cfg.ocultos?.[vb] || [];
+    const ofrecida = () => S.cfg.mezclas.includes(vb);
+    const guardar = (cambio) => {
+      if ('ocultos' in cambio) S.cfg.ocultos = { ...S.cfg.ocultos, [vb]: cambio.ocultos };
+      if ('ofrecida' in cambio) S.cfg.mezclas = cambio.ofrecida ? [...new Set([...S.cfg.mezclas, vb])].sort((x, y) => x - y) : S.cfg.mezclas.filter((x) => x !== vb);
+      pinta();
+      XR.post('api/vista', { bus: vb, ...cambio });
+    };
+    const box = el('details', 'vista');
+    box.open = vistaAbierta;
+    box.ontoggle = () => (vistaAbierta = box.open);
+    const resumen = el('span', '');
+    const sum = el('summary');
+    sum.append(el('b', '', 'Qué ve el músico'), resumen);
+    box.append(sum);
+    const ofr = el('button', 'tg', 'Se ofrece a los músicos');
+    ofr.type = 'button';
+    ofr.onclick = () => guardar({ ofrecida: !ofrecida() });
+    const todos = el('button', 'sm', 'Ver todos'), ninguno = el('button', 'sm', 'Ocultar todos');
+    todos.type = ninguno.type = 'button';
+    todos.onclick = () => guardar({ ocultos: [] });
+    ninguno.onclick = () => guardar({ ocultos: S.strips.map((x) => x.id) });
+    const grid = el('div', 'miembros');
+    const botones = S.strips.map((x) => {
+      const bt = el('button', 'mb');
+      bt.type = 'button';
+      bt.style.setProperty('--c', XR.colorOf(XR.stripColor(x)).c);
+      bt.append(el('small', '', x.kind === 'ch' ? 'Canal ' + Number(x.id.slice(2)) : x.id === 'aux' ? 'Aux / USB' : 'Retorno FX ' + x.id.slice(2)), el('span', '', XR.stripName(x)));
+      bt.onclick = () => { const o = ocultos(); guardar({ ocultos: o.includes(x.id) ? o.filter((id) => id !== x.id) : [...o, x.id] }); };
+      grid.append(bt);
+      return [x.id, bt];
+    });
+    box.append(rowOf(ofr, todos, ninguno), grid,
+      el('p', 'note', `Marcados: los canales que aparecen en el móvil de quien elige ${vb === n ? 'esta mezcla' : `la mezcla ${vb}-${vb + 1}`}. Un canal oculto sigue sonando en la mezcla con su nivel actual; solo que el músico no lo ve ni lo puede mover. Si la mezcla no se ofrece, no aparece en la lista de los músicos (quien ya estaba en ella vuelve a elegir).`));
+    function pinta() {
+      const o = ocultos(), on = ofrecida();
+      ofr.classList.toggle('on', on);
+      ofr.textContent = on ? 'Se ofrece a los músicos' : 'No se ofrece a los músicos';
+      for (const [id, bt] of botones) { const v = !o.includes(id); bt.classList.toggle('on', v); bt.setAttribute('aria-pressed', String(v)); }
+      for (const [id, r] of filas) { r.classList.toggle('novis', o.includes(id)); r.title = o.includes(id) ? 'El músico no ve este canal' : ''; }
+      const vis = S.strips.length - S.strips.filter((x) => o.includes(x.id)).length;
+      resumen.textContent = on ? ` · ve ${vis} de ${S.strips.length}` : ' · no se ofrece';
+      box.classList.toggle('off', !on);
+      grid.classList.toggle('apagada', !on);
+    }
+    pintaVista = pinta; cajaVista = box;
+    pinta();
+    return box;
+  }
+
   function openSalida(b, tab = salidaTab) {
     if (tab === 'env' && !salidaNum(b)) tab = 'eq'; // Main LR no tiene envíos (son los faders de los canales)
     current = null; fxActual = null; salidaActual = b; salidaTab = tab;
@@ -1034,14 +1093,20 @@
       // Cuánto manda cada canal, el aux y los retornos de FX a esta mezcla (lo mismo que ajusta el músico en su móvil).
       // Con dos mezclas enlazadas en estéreo, los envíos y el panorama están en la impar.
       const eb = linked(n) && n % 2 === 0 ? n - 1 : n, estereo = linked(n);
+      const filas = new Map();
       const grupos = XR.groupedStrips(() => true).map((g) => ({
         nombre: g.nombre,
-        items: g.items.map((x) => XR.row({
-          name: XR.stripName(x), color: XR.stripColor(x), addr: `${x.base}/mix/${pad2(eb)}/level`, meter: x.meter,
-          panAddr: estereo ? `${x.base}/mix/${pad2(eb)}/pan` : null, muteAddr: x.base + '/mix/on',
-        })),
+        items: g.items.map((x) => {
+          const r = XR.row({
+            name: XR.stripName(x), color: XR.stripColor(x), addr: `${x.base}/mix/${pad2(eb)}/level`, meter: x.meter,
+            panAddr: estereo ? `${x.base}/mix/${pad2(eb)}/pan` : null, muteAddr: x.base + '/mix/on',
+          });
+          filas.set(x.id, r);
+          return r;
+        }),
       }));
       body.append(
+        vistaMusico(n, filas),
         el('p', 'note', `Cuánto manda cada canal a ${salidaNombre(b)}${estereo ? ` (mezcla estéreo ${eb}-${eb + 1}, con panorama)` : ''}: lo mismo que ajusta el músico desde su móvil. «MUTE» indica un canal silenciado, que no llega a ninguna mezcla. El volumen general de la mezcla es su fader (a la izquierda; arriba en el móvil).`),
         XR.list(grupos, 'env'),
       );

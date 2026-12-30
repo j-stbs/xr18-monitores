@@ -89,14 +89,18 @@ El resto de este README es la referencia técnica.
   Barra superior: ‹ › (o deslizar, o flechas del teclado), grupos para saltar a su página y **Todos**
   para ver todos los canales a la vez (tiras más estrechas, en 1–3 filas).
 - En cualquier fader **hay que arrastrar**: un toque accidental no cambia nada. La rueda del ratón y el trackpad no mueven parámetros (solo desplazan la página).
+  **Doble toque** en un fader: pregunta si llevarlo a 0 dB (*Sí, a 0 dB* / *Cancelar*; se cierra sola a los 6 s).
 - ★ fija "mis canales" en un grupo al principio. Desde el enlace: `?mix=5&fav=ch13,ch14` (ideal para un QR).
-- Grupos plegables (toca el nombre vertical del grupo), botón **Compacta** y ⛶ pantalla completa.
+- Grupos plegables (toca el nombre vertical del grupo; plegado se ve de otro color, con el número de canales dentro).
+  Botón **Compacta** con tres vistas: normal → compacta (tiras más estrechas) → **2 filas** (todos los canales en
+  pantalla, mitad y mitad; no en el móvil en vertical). Y ⛶ pantalla completa.
   En iPhone: Compartir → *Añadir a pantalla de inicio*.
 
 ## Técnico (PIN)
 
 - **Capas**: Principal (LR), Mezcla 1–6 y FX 1–4. Los faders controlan lo que elijas.
   Tiras por páginas en cualquier pantalla (en el móvil, unas 4 por página), con **Todos** en tablet/PC.
+  En cada tira, **S** (solo) encima de **M** (mute), a todo el ancho; en pantallas bajas (móvil en horizontal), lado a lado.
 - **Editor de canal** (toca el nombre de un canal): a la izquierda el fader del canal en la capa elegida
   (en el móvil, arriba en horizontal) con M/S; abajo, la **barra de canales** con su medidor y mute para
   saltar a otro canal sin cerrar (se queda en la misma pestaña). También ‹ › en la cabecera o ← →.
@@ -116,6 +120,10 @@ El resto de este README es la referencia técnica.
   fader y medidor, y estas pestañas:
   - Envíos (solo mezclas 1–6): cuánto manda cada canal, el aux y los retornos de FX a esa mezcla, con su medidor,
     el aviso de canal silenciado y el panorama si la mezcla es estéreo. Es lo mismo que ajusta el músico en su móvil.
+    Arriba, **Qué ve el músico**: si la mezcla se ofrece a los músicos y qué canales le aparecen (botón por canal,
+    *Ver todos* / *Ocultar todos*). Se aplica al momento en los móviles conectados y se guarda en `datos.json`.
+    Un canal oculto sigue sonando con su nivel; el servidor rechaza que el músico lo mueva. En estéreo, el par
+    enlazado se configura en la mezcla impar.
   - EQ: paramétrica de 6 bandas con curva, analizador (RTA de esa salida) y las muescas del detector de acoples;
     o gráfica / TrueEQ de 31 bandas (`/eq/mode`, `/geq/20…20k`).
   - Compresor completo, como en los canales.
@@ -163,8 +171,8 @@ Además:
 
 Botón **Escenas**: guarda la escena actual con un nombre, la descarga como archivo (`.xr18.json`), sube un archivo
 descargado antes y la carga en la consola. Al cargar eliges qué partes aplicar: nombres y colores, Main LR,
-mezclas de monitores, procesado de canales, procesado de las salidas (EQ, GEQ, compresor e inserción), efectos, ganancia y 48V (desmarcado por defecto) y los grupos y
-EQ 1/EQ 2 de la app. Antes de cargar se guarda sola una copia "Antes de cargar…" para poder volver atrás (se conservan las 5 más recientes; las escenas guardadas a mano no se borran).
+mezclas de monitores, procesado de canales, procesado de las salidas (EQ, GEQ, compresor e inserción), efectos, ganancia y 48V (desmarcado por defecto) y los grupos,
+EQ 1/EQ 2 y qué ve cada músico (de la app). Antes de cargar se guarda sola una copia "Antes de cargar…" para poder volver atrás (se conservan las 5 más recientes; las escenas guardadas a mano no se borran).
 Las escenas viven en la carpeta `escenas/` junto al servidor (o `XR_ESCENAS`). Son de esta app: no son los
 snapshots internos de la XR18 ni los `.scn` de X AIR Edit.
 
@@ -250,8 +258,8 @@ estrecha de la XR18) en la **EQ de 6 bandas de esa salida**. Un par de mezclas e
 |---|---|
 | `ipMezcladora` | IP de la XR18. Vacío = autodescubrimiento |
 | `puertoWeb` | Puerto de la página (8080; el instalador de Windows pone 80). Si está ocupado se usa el 8099 |
-| `mezclas` | Buses que se ofrecen a los músicos, por ejemplo `[1,2,3,4]` |
-| `canalesOcultos` | Tiras que los músicos no ven: `"ch09"`, `"aux"`, `"fx3"`… |
+| `mezclas` | Buses que se ofrecen a los músicos, por ejemplo `[1,2,3,4]`. Solo el valor de partida: luego se cambia en el modo técnico (*Envíos → Qué ve el músico*) y manda `datos.json` |
+| `canalesOcultos` | Tiras que no ve ningún músico al empezar: `"ch09"`, `"aux"`, `"fx3"`… Igual que `mezclas`: después se decide por mezcla desde el modo técnico |
 | `permitirVolumenGeneral` | `false` para que los músicos no muevan el volumen general de su bus |
 | `estereo` | `false` (por defecto): mono. `true`: buses enlazados en la consola = mezcla estéreo con panorama |
 | `pinTecnico` | PIN del modo técnico. Vacío = modo técnico desactivado |
@@ -294,12 +302,18 @@ En modo completo, además:
 
 1. Escribe desde la app un parámetro de cada tipo y comprueba que llega (también GEQ, compresor e inserción de
    las salidas y un ajuste de un efecto cuyo retorno está en silencio; nunca cambia el tipo de efecto).
-2. Guarda y carga una escena por UDP y comprueba que no se pierde nada.
-3. Prueba el asistente y el detector de acoples.
-4. Con música:
+2. **Qué ve cada músico** (solo permisos, no suena nada): oculta el Aux en la primera mezcla ofrecida y
+   comprueba que el músico ya no puede moverlo y que la consola no cambia; luego deja de ofrecer la mezcla
+   (envío y volumen general prohibidos) y lo deja todo como estaba.
+3. **Copiar ajustes**: copia paso alto, EQ y compresor del canal más distinto al canal en silencio,
+   comprueba que llegan a la consola y que *Deshacer* los devuelve.
+4. Guarda y carga una escena por UDP y comprueba que no se pierde nada.
+5. Prueba el asistente (voz y los perfiles de bombo y bajo, que solo se proponen) y el detector de acoples.
+   El ring-out guiado no se prueba solo: sube el volumen hasta que acopla, así que se prueba a mano.
+6. Con música:
    - comprueba si el medidor va después de la ganancia y antes del fader;
    - comprueba qué fuente del RTA es cada mezcla (incluida la 6) y cuál es el Main.
-5. Opcional: graba 20 s de voz hablada por un micrófono, con la PA como en un culto, y guarda los
+7. Opcional: graba 20 s de voz hablada por un micrófono, con la PA como en un culto, y guarda los
    espectros en `voz-sala.json` para ajustar el análisis de la sala con la sala real. Pregunta antes y
    propone el canal de la voz principal; con `--si` solo se hace si se indica el canal (`--voz 1`).
 
