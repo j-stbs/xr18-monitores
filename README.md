@@ -85,7 +85,7 @@ El resto de este README es la referencia técnica.
   Funciona en iPhone, iPad, Mac y Windows; en Android depende de la versión, por eso también se muestran la IP y un **QR**.
 - Si el puerto pedido está ocupado, el servidor usa el 8099 y lo avisa.
 - **Vista del servidor**: `http://localhost/servidor` desde el propio equipo (sin PIN) o desde otro con el PIN del técnico.
-  Muestra:
+  La vista del técnico se abre desde aquí en otra ventana. Muestra:
   - la dirección grande y un QR para músicos y técnico;
   - el estado de la consola (IP y firmware) y los dispositivos conectados;
   - el estado del servicio, las actualizaciones y el registro en vivo;
@@ -143,7 +143,11 @@ El resto de este README es la referencia técnica.
   los canales con el mismo nombre llegan marcados. No copia ganancia ni phantom. Cada canal guarda su Deshacer.
   Mute (M), solo (S) y panorama por tira; buses, FX sends y Main LR.
 - **Toca el nombre de un canal** para abrir su panel:
-  - Entrada: ganancia, 48V, polaridad, HPF.
+  - **Canal**: todo de un vistazo, como la pestaña Channel de X AIR Edit (menos el Auto Mix): Main L/R, panorama, DCA, grupos de
+    mute, retorno y ajuste de USB, 48V, polaridad, enlace estéreo, inserción de FX, gate y compresor con su reducción en vivo,
+    EQ con paso alto, y los envíos a las 6 mezclas y a los 4 efectos.
+  - **Main L/R** apagado: el canal no se oye en la sala. En la capa Principal la tira lleva la etiqueta **Sin Main**.
+  - Entrada: ganancia, 48V, polaridad, HPF, enlace estéreo y retorno USB con su ajuste.
   - Entrada: medidor grande de nivel para ajustar la ganancia (zona recomendada de picos: −18 a −6 dB) y acceso
     directo al asistente de ganancia solo para ese canal (empieza a medir al abrirlo).
   - Gate y compresor, con gráfica de transferencia y el nivel en vivo. El compresor tiene todo lo de la consola:
@@ -239,6 +243,7 @@ El servidor analiza el espectro del canal abierto en el panel.
     instrumentos (bajo, guitarra eléctrica, guitarra acústica, teclado/piano, viento). Cada uno tiene su
     paso alto, las zonas de EQ típicas de ese instrumento y su compresor. En la batería, una puerta
     desmarcada para probar; en overheads, guitarra eléctrica y teclado, el compresor llega desmarcado.
+  - Bombo tiene dos perfiles: **con pegada** (por defecto; curva marcada que siempre se propone) y **suave** (corrige solo lo que sobra o falta).
   - El perfil se elige solo por el nombre del canal (Kick/Bombo, Snare/Caja, OH, Bass, Gtr, Keys, Sax,
     Coros, Speech/Pastor, Vox…) y se recuerda el que elijas para cada canal.
   - Guion para quien prueba: frases a decir (voz hablada: con P y B, con S y pausas entre frases), partes a
@@ -279,12 +284,13 @@ estrecha de la XR18) en la **EQ de 6 bandas de esa salida**. Un par de mezclas e
 - Primer corte −6 dB; si el acople sigue, se profundiza de 3 en 3 hasta la profundidad máxima elegida.
 - **Ring-out en la prueba de sonido**: sin música, sube poco a poco el fader de una salida hasta que acople;
   el detector lo localiza y corta. Repite hasta tener margen, salida por salida.
-- **Ring-out guiado** (botón *Ring-out* de cada salida): la app sube sola el fader 1 dB cada 1,2 s, hasta
+- **Asistente de ring-out** (*Herramientas → Ring-out*, o el botón *Ring-out* de cada salida), en 4 pasos: elegir la salida, preparar la
+  sala (comprueba EQ, mute, bandas libres y silencio), escuchar y resultado. La app sube sola el fader 1 dB cada 1,2 s, hasta
   12 dB por encima del nivel de partida. Cada acople se corta con una muesca (aunque el panel esté en *Proponer*)
   y el fader baja 4 dB; luego sigue. Para en el tope, tras 4 muescas o si ya no puede cortar más.
   Al final dice dónde acopló, cuánto volumen se ganó y cuánto margen queda sobre tu nivel, y deja el fader en tu
   nivel de antes o 6 dB bajo el acople si tu nivel estaba demasiado cerca. Si tocas el fader, sigues tú a mano.
-  Si el detector estaba apagado, se enciende solo para el ring-out y se vuelve a apagar.
+  Cerrar el asistente detiene la prueba. Si el detector estaba apagado, se enciende solo para el ring-out y se vuelve a apagar.
 - Panel compacto: una fila por salida con sus 6 bandas de EQ como casillas. Naranja = muesca del detector
   (frecuencia y dB), gris = banda que usas tú (no se toca), vacía = libre. Los acoples pendientes aparecen en la fila.
 - Toca una muesca naranja para quitarla, o **Borrar todas las muescas**. Lo quitado no se vuelve a cortar
@@ -386,7 +392,7 @@ En modo completo, además:
    comprueba que llegan a la consola y que *Deshacer* los devuelve.
 4. Guarda y carga una escena por UDP y comprueba que no se pierde nada.
 5. Prueba el asistente (voz y los perfiles de bombo y bajo, que solo se proponen) y el detector de acoples.
-   El ring-out guiado no se prueba solo: sube el volumen hasta que acopla, así que se prueba a mano.
+   El asistente de ring-out no se prueba solo: sube el volumen hasta que acopla, así que se prueba a mano.
 6. Con música:
    - comprueba si el medidor va después de la ganancia y antes del fader;
    - comprueba qué fuente del RTA es cada mezcla (incluida la 6) y cuál es el Main.

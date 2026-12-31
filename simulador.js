@@ -57,6 +57,10 @@ names.forEach((_, i) => {
   put(`/ch/${pad2(i + 1)}/grp/dca`, 'i', dca); put(`/ch/${pad2(i + 1)}/grp/mute`, 'i', i >= 12 && i <= 14 ? 1 : 0);
 });
 put('/-stat/rta/source', 'i', 0);
+// Enlace estéreo de canales, ajuste del retorno USB y salida al Main de los retornos.
+for (let c = 1; c <= 15; c += 2) put(`/config/chlink/${c}-${c + 1}`, 'i', c === 11 ? 1 : 0);
+for (let c = 1; c <= 16; c++) put(`/ch/${pad2(c)}/preamp/rtntrim`, 'f', 0.5);
+for (const r of ['aux', '1', '2', '3', '4']) put(`/rtn/${r}/mix/lr`, 'i', 1);
 // Ruteo Ultranet: por defecto, canales 1-16 antes del fader.
 for (let o = 1; o <= 16; o++) { put(`/routing/p16/${pad2(o)}/src`, 'i', o - 1); put(`/routing/p16/${pad2(o)}/pos`, 'i', 8); }
 // Resto del ruteo (valores de fábrica): cada canal toma su entrada; USB 1-16 los canales y 17/18 Aux; Aux 1-6 las
@@ -122,6 +126,12 @@ function procesar(buf, r) {
   if (fp && fp[2] === 'type') fxPorDefecto(Number(fp[1]), msg.args[0].value);
   s[a] = { type: msg.args[0].type, value: msg.args[0].value };
   console.log('SET', a, msg.args[0].value);
+  // Canales enlazados: el otro canal de la pareja recibe el mismo ajuste (menos el nombre, el color y el panorama).
+  const pc = /^\/ch\/(\d\d)\/(?!config\/)(.+)$/.exec(a);
+  if (pc && !pc[2].endsWith('/pan')) {
+    const c = Number(pc[1]), par = c % 2 ? c + 1 : c - 1;
+    if (s[`/config/chlink/${Math.min(c, par)}-${Math.max(c, par)}`]?.value === 1) s[`/ch/${pad2(par)}/${pc[2]}`] = { ...s[a] };
+  }
   for (const [k, ts] of remotes) {
     if (k === key || Date.now() - ts > 10000) continue;
     const [ip, port] = k.split(':');
@@ -237,6 +247,15 @@ setInterval(() => {
     const sal = ent > -120 ? ent - gr - (dyn ? 0 : 8) : -128;
     m3.push(ent, ent, -gr, ...Array(9).fill(0), sal, sal);
   }
+  // /meters/6: reducción de ganancia de los gates (16), los compresores (16), los buses (6) y el Main LR, en dB negativos.
+  const m6 = Array(39).fill(0);
+  for (let c = 1; c <= 16; c++) {
+    const v = m1[c - 1], b = `/ch/${pad2(c)}`, val = (k, d) => s[b + k]?.value ?? d;
+    if (v <= -120) continue;
+    if (val('/gate/on') && v < val('/gate/thr', 0) * 80 - 80) m6[c - 1] = -(val('/gate/range', 0.5) * 57 + 3);
+    const thr = val('/dyn/thr', 1) * 60 - 60, ratio = [1.1, 1.3, 1.5, 2, 2.5, 3, 4, 5, 7, 10, 20, 100][val('/dyn/ratio', 0)];
+    if (val('/dyn/on') && v > thr) m6[15 + c] = -(v - thr) * (1 - 1 / ratio);
+  }
   const now = Date.now();
   for (const [k, ts] of meterSubs) {
     if (now - ts > 10000) { meterSubs.delete(k); continue; }
@@ -245,6 +264,7 @@ setInterval(() => {
     if (which === '/meters/1') sock.send(oscMessage('/meters/1', [{ type: 'b', value: blob(m1) }]), +port, ip);
     if (which === '/meters/3') sock.send(oscMessage('/meters/3', [{ type: 'b', value: blob(m3) }]), +port, ip);
     if (which === '/meters/4') sock.send(oscMessage('/meters/4', [{ type: 'b', value: blob(rta) }]), +port, ip);
+    if (which === '/meters/6') sock.send(oscMessage('/meters/6', [{ type: 'b', value: blob(m6) }]), +port, ip);
     if (which === '/meters/5') sock.send(oscMessage('/meters/5', [{ type: 'b', value: blob(m5) }]), +port, ip);
   }
 }, 50);

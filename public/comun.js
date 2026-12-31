@@ -123,6 +123,7 @@ window.XR = (() => {
     es.addEventListener('rta', (e) => { S.rta = JSON.parse(e.data); emit('rta'); });
     es.addEventListener('ultranet', (e) => { S.ultranet = JSON.parse(e.data); emit('ultranet'); });
     es.addEventListener('fxmeters', (e) => { S.fxMet = JSON.parse(e.data); emit('fxmeters'); });
+    es.addEventListener('reduccion', (e) => { S.reduccion = JSON.parse(e.data); });
     es.addEventListener('analisis', (e) => { S.analisis = JSON.parse(e.data); emit('analisis'); });
     es.addEventListener('asistente', (e) => { const d = JSON.parse(e.data); S.asistente[d.canal] = d; emit('asistente', d); });
     es.addEventListener('deshacer', (e) => { const d = JSON.parse(e.data); S.deshacer[d.canal] = d.disponible; emit('deshacer', d); });
@@ -303,6 +304,15 @@ window.XR = (() => {
     if (o.alerta) { const a = el('span', 'alerta', '⚠'); a.title = 'Saturó (llegó a 0 dB) hace menos de 15 s: baja la ganancia'; sc.append(a); }
     root.append(sc);
     if (o.panAddr) root.append(panEl(o.panAddr));
+    // Canal sin salida al Main L/R: no se oye en la sala aunque el fader esté arriba. Se avisa en la tira.
+    if (o.lrAddr) {
+      const t = el('button', 'lrtag', 'Sin Main');
+      t.type = 'button';
+      t.title = 'No sale por el Main L/R: no se oye en la sala. Toca para cambiarlo.';
+      t.onclick = o.onLr;
+      root.append(t);
+      watch(o.lrAddr, () => root.classList.toggle('sinlr', S.state[o.lrAddr] === 0));
+    }
 
     const fz = el('div', 'fz');
     if (o.meter) {

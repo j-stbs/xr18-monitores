@@ -75,6 +75,7 @@
   canvas.graph { width: 100%; height: 220px; border-radius: 14px; background: var(--g-bg); border: 1px solid var(--line); display: block; touch-action: none; }
   canvas.graph.eq { height: 260px; }
   .prms { display: grid; gap: 8px; }
+  .prms[hidden] { display: none; }
   .prm { display: grid; grid-template-columns: 90px minmax(0, 1fr) 82px; gap: 8px; align-items: center; font-size: 14px; }
   .prm span { color: var(--muted); }
   .prm output { text-align: right; font-variant-numeric: tabular-nums; }
@@ -506,13 +507,6 @@
   canvas.graph.fbg { height: 170px; }
   .rob { font-size: 12px; padding: 5px 10px; white-space: nowrap; }
   /* Ring-out guiado */
-  .ro { display: grid; gap: 8px; padding: 12px; border-radius: 12px; background: var(--panel2); border: 1px solid color-mix(in srgb, var(--acc) 55%, transparent); }
-  .ro h3 { margin: 0; font-size: 15px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .ro h3 small { color: var(--muted); font-weight: 400; }
-  .ro .fase { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 2px 8px; border-radius: 99px; background: var(--chip); }
-  .ro .fase.subiendo { background: color-mix(in srgb, var(--ok) 25%, transparent); color: var(--ok); }
-  .ro .fase.pausa { background: color-mix(in srgb, #ff4d4f 25%, transparent); color: #ff8a8a; }
-  .ro p { margin: 0; }
   .robar { position: relative; height: 26px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); overflow: hidden; }
   .robar > i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, color-mix(in srgb, var(--ok) 60%, transparent), color-mix(in srgb, var(--acc) 80%, transparent)); transition: width .25s; }
   .robar .mk { position: absolute; top: 0; bottom: 0; width: 2px; background: #ff4d4f; }
@@ -520,8 +514,84 @@
   .robar span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; text-shadow: 0 1px 2px #000; }
   .roac { display: flex; flex-wrap: wrap; gap: 6px; }
   .roac b { font-size: 12px; padding: 3px 8px; border-radius: 8px; background: color-mix(in srgb, #ff4d4f 16%, transparent); color: #ff9a9a; font-variant-numeric: tabular-nums; }
-  .ro ul { margin: 0; padding-left: 18px; font-size: 14px; display: grid; gap: 3px; }
-  .ro .warn { color: var(--warn, #f5a524); }
+  .roav { display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--acc) 14%, transparent); font-weight: 600; font-size: 14px; }
+  .roav[hidden] { display: none; }
+  .roav span { flex: 1; }
+  #roDlg { max-width: min(860px, 98vw); }
+  #roDlg[open] { display: flex; flex-direction: column; max-height: 94dvh; overflow: hidden; }
+  #roDlg .chhead { position: static; flex: none; flex-wrap: nowrap; }
+  .robody { overflow-y: auto; flex: 1; min-height: 0; gap: 14px; padding: 20px; }
+  .robody h2 { font-size: 22px; }
+  .robody h2 small { display: block; margin-top: 3px; font-size: 14px; font-weight: 500; color: var(--muted); }
+  .robody h3 { margin: 0 0 8px; font-size: 14px; }
+  .robody .note { font-size: 14px; line-height: 1.5; }
+  .ropasos { display: flex; gap: 4px; list-style: none; margin: 0 0 0 8px; padding: 0; }
+  .ropasos li { display: flex; align-items: center; gap: 6px; padding: 4px 12px 4px 4px; border-radius: 99px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .ropasos li b { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; background: var(--chip); }
+  .ropasos li.act { color: var(--text); background: var(--chip); }
+  .ropasos li.act b { background: var(--acc); color: var(--acc-ink); }
+  .ropasos li.hecho b { background: color-mix(in srgb, var(--ok) 30%, transparent); color: var(--ok); }
+  .rosal { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
+  .rosb { display: grid; gap: 3px; text-align: left; padding: 14px 16px; border-radius: 14px; background: var(--panel2); border: 1px solid var(--line); }
+  .rosb b { font-size: 16px; } .rosb span { font-size: 14px; min-height: 1.3em; } .rosb small { color: var(--muted); font-size: 12px; }
+  .rosb.sel, .rosb:hover { border-color: var(--acc); }
+  .rosb.ok small { color: var(--ok); font-weight: 600; } .rosb.ok small::before { content: "✓ "; }
+  .rocols { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .rocols section { display: grid; gap: 8px; align-content: start; }
+  .rocols section h3:not(:first-child) { margin-top: 10px; }
+  .rochk { display: grid; gap: 6px; }
+  .roc { display: flex; gap: 10px; align-items: center; min-height: 44px; padding: 8px 12px; border-radius: 12px; background: var(--panel2); font-size: 14px; line-height: 1.35; }
+  .roc > span:nth-child(2) { flex: 1; }
+  .roc input { width: 20px; height: 20px; flex: none; accent-color: var(--ok); }
+  .roc > i { flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font: 800 12px/1 system-ui; background: var(--ok); color: #fff; }
+  .roc.ojo > i { background: var(--solo); color: #111; } .roc.mal > i { background: var(--mute); }
+  .roc.mal { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mute) 60%, transparent); }
+  .roc .rob { flex: none; padding: 0; }
+  .ropie { flex: none; display: flex; gap: 10px; padding: 14px 20px calc(14px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+  .ropie:empty { display: none; }
+  #roDlg .chhead strong { white-space: nowrap; }
+  .ropie button { padding: 12px 18px; } .ropie .gr { flex: 1; font-size: 16px; }
+  .ropie button:disabled { opacity: .5; }
+  .rofase { display: flex; gap: 10px; align-items: center; padding: 12px 16px; border-radius: 14px; background: var(--panel2); font-size: 15px; }
+  .rofase i { width: 12px; height: 12px; border-radius: 50%; background: var(--ok); flex: none; animation: rolat 1.2s ease-in-out infinite; }
+  .rofase.pausa { background: color-mix(in srgb, #ff4d4f 16%, transparent); } .rofase.pausa i { background: #ff4d4f; }
+  .rofase span { color: var(--muted); }
+  @keyframes rolat { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .rofase i { animation: none; } }
+  .ronum { display: flex; align-items: baseline; gap: 10px; }
+  .ronum b { font-size: 40px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .ronum span { color: var(--muted); font-size: 14px; }
+  .rores { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .rores div { display: grid; gap: 4px; align-content: start; padding: 16px; border-radius: 14px; background: var(--panel2); }
+  .rores b { font-size: 28px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; } .rores .ok b { color: var(--ok); }
+  .rores span { font-size: 13px; color: var(--muted); line-height: 1.35; }
+  @media (max-width: 700px) {
+    .rocols { grid-template-columns: 1fr; } .ropasos li:not(.act) span { display: none; } .ropasos li { padding: 4px; } .ropasos li.act { padding-right: 12px; }
+    .robody { padding: 16px; } .rores { grid-template-columns: 1fr 1fr; } .rores .ok { grid-column: 1 / -1; } .ropie { padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); flex-wrap: wrap; }
+    .rofase { flex-wrap: wrap; } .rofase span { flex-basis: 100%; }
+  }
+
+  /* Ficha «Canal»: todo el canal de un vistazo */
+  .fcs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; align-items: start; }
+  .fc { display: grid; gap: 10px; padding: 14px; border-radius: 16px; background: var(--panel2); border: 1px solid var(--line); min-width: 0; }
+  .fch { display: flex; align-items: center; justify-content: space-between; min-height: 26px; }
+  .fch h3 { margin: 0; font-size: 15px; }
+  .fcm { padding: 4px 10px; font-size: 12px; font-weight: 600; border-radius: 99px; color: var(--muted); }
+  .fc .hs { background: var(--panel); height: 28px; }
+  .fc .tg { padding: 8px 12px; font-size: 13px; }
+  .fc .asgl { width: 100%; }
+  .fc .asg .tg { flex: 1; min-width: 0; padding: 8px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fc .prm { grid-template-columns: 88px minmax(0, 1fr) 70px; }
+  .fc .prm > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  canvas.graph.mini { height: 110px; cursor: pointer; touch-action: auto; }
+  .grb { height: 8px; border-radius: 99px; background: var(--slot); overflow: hidden; }
+  .grb i { display: block; height: 100%; width: 0; background: var(--solo); transition: width .08s linear; }
+  .mainlr { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: center; text-align: left; width: 100%; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel); }
+  .mainlr .luz { grid-row: span 2; width: 14px; height: 14px; border-radius: 50%; background: var(--slot); box-shadow: inset 0 0 0 1px var(--line); }
+  .mainlr b { font-size: 15px; } .mainlr small { font-size: 12px; color: var(--muted); }
+  .mainlr.on { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, var(--panel)); } .mainlr.on .luz { background: var(--ok); box-shadow: 0 0 8px color-mix(in srgb, var(--ok) 70%, transparent); }
+  .mainlr.no { border-color: var(--solo); background: color-mix(in srgb, var(--solo) 12%, var(--panel)); } .mainlr.no .luz { background: var(--solo); } .mainlr.no small { color: var(--solo); font-weight: 600; }
+  .sinresp { opacity: .45; pointer-events: none; }
   .fbhelp { flex: 1; }
   .vista { border: 1px solid var(--line); border-radius: 12px; background: var(--panel2); padding: 10px 12px; margin-bottom: 10px; }
   .vista > * + * { margin-top: 10px; }
@@ -568,6 +638,7 @@
 <dialog id="nameDlg"></dialog>
 <dialog id="grpDlg"></dialog>
 <dialog id="fbdDlg" class="wide"></dialog>
+<dialog id="roDlg" class="wide"></dialog>
 <dialog id="escDlg"></dialog>
 <dialog id="msgDlg"></dialog>
 <dialog id="devDlg"></dialog>
@@ -578,6 +649,7 @@
 <div id="toolsMenu" class="menu" aria-label="Herramientas" hidden></div>
 
 <script src="idioma.js"></script>
+<script src="dialogo.js"></script>
 <script src="comun.js"></script>
 <script src="aviso-version.js"></script>
 <script src="ultranet.js"></script>

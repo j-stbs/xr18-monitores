@@ -98,7 +98,7 @@ sock.on('message', (buf, r) => {
     if (!IP || r.address !== IP) return;
   }
   if (!IP || r.address !== IP) return;
-  if (/^\/meters\/[1345]$/.test(m.address) && m.args[0]?.type === 'b') {
+  if (/^\/meters\/[13456]$/.test(m.address) && m.args[0]?.type === 'b') {
     const v = parseMeterBlob(m.args[0].value);
     for (const f of oyentes) f(Number(m.address.slice(-1)), v);
     return;
@@ -195,7 +195,7 @@ let renovar = null;
 function suscribir() {
   const f = () => {
     enviar('/xremote');
-    for (const n of [1, 3, 4, 5]) enviar('/meters', [{ type: 's', value: '/meters/' + n }]); // 3: efectos; 5: salidas (Ultranet)
+    for (const n of [1, 3, 4, 5, 6]) enviar('/meters', [{ type: 's', value: '/meters/' + n }]); // 3: efectos; 5: salidas (Ultranet); 6: reducción de gates y compresores
   };
   f();
   renovar = setInterval(f, 5000);
@@ -1079,7 +1079,7 @@ async function analizador() {
     else res('ok', `Asistente con ${S.nombre}: propone ${fin.cambios.length} cambios (no se aplican).`, fin.notas);
     info(`Espectros recibidos por la vista del técnico: ${eventos.analisis}.`);
     // Perfiles de instrumentos: uno de golpes (con puerta) y uno sostenido. Solo se proponen, no se aplican.
-    for (const perfil of ['bombo', 'bajo']) {
+    for (const perfil of ['bombo', 'bombo-suave', 'bajo']) {
       eventos.asistente = [];
       let ri = null;
       for (let k = 0; k < 10; k++) { ri = await api('POST', '/api/asistente', { canal: S.canal, perfil, segundos: 5 }, { pin: true }); if (ri.status !== 409) break; await esperar(500); }
@@ -1363,6 +1363,49 @@ async function ruteoLectura() {
   }
 }
 
+// Ficha «Canal»: salida al Main, enlace estéreo, ajuste de USB y reducción de ganancia. Estas direcciones salen de la
+// documentación y de programas libres: aquí se comprueba que la consola las conoce y qué valores da.
+async function fichaCanal(completo) {
+  seccion('3c', 'Ficha del canal: Main L/R, enlace estéreo, ajuste de USB y reducción');
+  const canales = Array.from({ length: 16 }, (_, i) => i + 1), grupos = {
+    'salida al Main de los canales': canales.map((c) => `/ch/${pad2(c)}/mix/lr`),
+    'salida al Main de Aux y los retornos de FX': ['aux', 1, 2, 3, 4].map((x) => `/rtn/${x}/mix/lr`),
+    'enlace estéreo de canales': [1, 3, 5, 7, 9, 11, 13, 15].map((c) => `/config/chlink/${c}-${c + 1}`),
+    'ajuste del retorno USB': canales.map((c) => `/ch/${pad2(c)}/preamp/rtntrim`),
+  };
+  crudo.ficha = {};
+  for (const [que, dirs] of Object.entries(grupos)) {
+    const si = dirs.filter((a) => V0[a] !== undefined);
+    crudo.ficha[que] = Object.fromEntries(dirs.map((a) => [a, V0[a] ?? null]));
+    res(si.length === dirs.length ? 'ok' : 'fallo', `Responden ${si.length} de ${dirs.length}: ${que}.`);
+  }
+  const nombre = (c) => V0[`/ch/${pad2(c)}/config/name`] || '';
+  const sin = canales.filter((c) => V0[`/ch/${pad2(c)}/mix/lr`] === 0);
+  info(`Canales que no salen por el Main L/R: ${sin.length ? sin.map((c) => c + (nombre(c) ? ` (${nombre(c)})` : '')).join(', ') : 'ninguno'}.`);
+  // /meters/6: 16 gates, 16 compresores, 6 buses y Main LR.
+  const gr = [], oye = (n, v) => { if (n === 6) gr.push(Array.from(v)); };
+  oyentes.add(oye);
+  for (let k = 0; k < 3 && !gr.length; k++) { enviar('/meters', [{ type: 's', value: '/meters/6' }]); await esperar(1500); }
+  oyentes.delete(oye);
+  const largo = gr.length ? Math.max(...gr.map((f) => f.length)) : 0;
+  crudo.ficha.reduccion = { largo, muestras: gr.slice(-8).map((f) => f.map(r1)) };
+  res(largo >= 39 ? 'ok' : 'aviso', `/meters/6 (reducción) trae ${largo} valores (la app espera 39).`);
+  if (largo) { const t = gr.flat(); info(`Reducción: de ${r1(Math.min(...t))} a ${r1(Math.max(...t))} (la app toma el valor sin signo; 0 = no reduce).`); }
+  if (!completo) return;
+  if (!TC) { res('omitido', 'Sin canal en silencio: no se probó cambiar la salida al Main ni el ajuste de USB.'); return; }
+  for (const [a, nuevo] of [[`/ch/${pad2(TC)}/mix/lr`, V0[`/ch/${pad2(TC)}/mix/lr`] ? 0 : 1], [`/ch/${pad2(TC)}/preamp/rtntrim`, 0.75]]) {
+    if (V0[a] === undefined) continue;
+    escribir(a, nuevo, T[a]);
+    await esperar(300);
+    const v = (await leer(a, 800))?.value;
+    escribir(a, V0[a], T[a]);
+    await esperar(300);
+    const vuelta = (await leer(a, 800))?.value;
+    res(iguales(v, nuevo, 0.02) && iguales(vuelta, V0[a], 0.002) ? 'ok' : 'fallo', `Canal ${TC} (en silencio), ${a}: escribir ${nuevo} → lee ${fmt(v)}; restaurado ${fmt(vuelta)}.`);
+  }
+  res('omitido', 'El enlace estéreo de canales solo se lee: enlazar puede copiar los ajustes de un canal al otro.');
+}
+
 // Escrituras del ruteo, solo donde no se oye: la entrada del canal en silencio y el envío USB 18 (solo afecta a lo
 // que se graba por USB). Se deja todo como estaba.
 async function ruteoEscritura() {
@@ -1556,6 +1599,7 @@ async function main() {
   vigilarAjenos = true; // a partir de aquí se apunta lo que cambie otra persona
   await medidores();
   await ruteoLectura();
+  await fichaCanal(completo);
   const servidorOk = await arrancarServidor();
   if (completo && servidorOk) {
     await escriturasApp();

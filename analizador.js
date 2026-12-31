@@ -167,9 +167,18 @@ const PERFILES = {
   // Instrumentos (micrófono cercano o caja de inyección). ref: banda de referencia (el «cuerpo» del instrumento);
   // en cada banda, «obj» es dónde suele quedar esa zona respecto a ref en un instrumento equilibrado (dB).
   //  corte: si la zona pasa de obj, se corta en su pico · realce: si se queda corta, se realza en f
-  //  res: la resonancia más marcada de la zona · agudos: estante de agudos (realce si falta, corte si sobra)
+  //  forma: siempre se propone, alrededor de g · res: la resonancia más marcada de la zona · agudos: estante de agudos (realce si falta, corte si sobra)
   // comp: umbral por picos (golpes) o por nivel medio; gate: puerta para probar (desmarcada).
-  bombo: { nombre: 'Bombo', inst: true, hpf: 30, ref: [40, 120], bandas: [
+  // Bombo con pegada: curva marcada desde el principio (golpe grave, hueco en la caja y click). «forma» siempre se propone:
+  // parte de g y se corrige con lo medido (obj), sin salirse de min–max.
+  bombo: { nombre: 'Bombo', inst: true, hpf: 35, ref: [40, 120], bandas: [
+    { n: 1, tipo: 'forma', rango: [48, 80], obj: 5, g: 6, min: 4, max: 8, q: 1.4, por: 'golpe grave' },
+    { n: 2, tipo: 'forma', rango: [280, 500], obj: -12, g: -10, min: -12, max: -8, q: 1.2, por: 'quitar caja' },
+    { n: 3, tipo: 'forma', f: 4000, rango: [2500, 5500], obj: -22, g: 8, min: 6, max: 10, q: 1.1, por: 'click de la maza' },
+    { n: 4, tipo: 'res', rango: [600, 2000] }],
+    comp: { ratio: 5, attack: 30, release: 80, picos: true, bajo: 11 }, gate: { rango: 30, attack: 1, hold: 60, release: 140 },
+    nota: 'Curva marcada a propósito: es un punto de partida con pegada. Escúchala con el bajo y toda la banda; si es demasiado, usa el perfil «Bombo suave».' },
+  'bombo-suave': { nombre: 'Bombo suave', inst: true, hpf: 30, ref: [40, 120], bandas: [
     { n: 1, tipo: 'corte', rango: [250, 500], obj: -12, q: 1.4, max: 6, por: 'quitar caja' },
     { n: 2, tipo: 'res', rango: [120, 1000] },
     { n: 3, tipo: 'realce', f: 3500, rango: [2500, 5000], obj: -22, q: 1.2, max: 5, por: 'ataque (click)' }],
@@ -371,7 +380,7 @@ function asistenteInstrumento(base, P, ltas, niveles) {
   const cambios = [], notas = [];
   cambios.push({ addr: base + '/preamp/hpon', value: 1, label: 'Filtro paso alto activado', grupo: 'Filtro' },
     { addr: base + '/preamp/hpf', value: X.hpf(P.hpf), label: `Paso alto a ${P.hpf} Hz`, grupo: 'Filtro' });
-  if (P.hpf <= 40) notas.push(`Paso alto bajo (${P.hpf} Hz): solo quita lo que no se oye y ensucia; el cuerpo del ${P.nombre.toLowerCase()} queda intacto.`);
+  if (P.hpf <= 40) notas.push(`Paso alto bajo (${P.hpf} Hz): solo quita lo que no se oye y ensucia; el cuerpo del ${P.nombre.split(' ')[0].toLowerCase()} queda intacto.`);
   cambios.push({ addr: base + '/eq/on', value: 1, label: 'EQ activado', grupo: 'EQ' });
   const band = (n, type, f, g, q, why) => {
     const p = `${base}/eq/${n}`;
@@ -382,7 +391,10 @@ function asistenteInstrumento(base, P, ltas, niveles) {
   };
   for (const B of P.bandas) {
     const [f1, f2] = B.rango;
-    if (B.tipo === 'corte') {
+    if (B.tipo === 'forma') {
+      const g = clamp(round(B.g + clamp((B.obj - rel(f1, f2)) * 0.5, -4, 4)), B.min, B.max);
+      band(B.n, 2, B.f || round(picoEn(f1, f2), f1 < 100 ? 1 : 10), g, B.q, B.por);
+    } else if (B.tipo === 'corte') {
       const exceso = rel(f1, f2) - B.obj;
       if (exceso > 1.5) band(B.n, 2, round(picoEn(f1, f2), 10), -clamp(round(exceso), 1.5, B.max), B.q, B.por);
     } else if (B.tipo === 'realce') {
@@ -398,11 +410,12 @@ function asistenteInstrumento(base, P, ltas, niveles) {
     }
   }
   if (cambios.length === 3) notas.push('El EQ tonal ya está equilibrado: no se proponen cambios de bandas.');
+  if (P.nota) notas.push(P.nota);
 
   // Compresor. Golpes: umbral bajo los picos para controlarlos, con ataque lento para que pase el golpe.
   if (P.comp) {
     const C = P.comp;
-    const thr = clamp(round(C.picos ? pct(0.97) - 8 : pct(0.7) - 3), -40, -6);
+    const thr = clamp(round(C.picos ? pct(0.97) - (C.bajo || 8) : pct(0.7) - 3), -40, -6);
     const ri = RATIOS.indexOf(C.ratio), r = C.ratio; // en PERFILES va la relación (4 = 4:1); la consola usa el índice
     const mg = clamp(round((-thr) * (1 - 1 / r) * 0.3), 0, 8);
     const m = C.marcado;

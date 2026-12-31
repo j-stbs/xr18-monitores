@@ -1,6 +1,6 @@
 {
   "name": "xr18-monitores",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Control web de mezclas de monitores (in-ears) para Behringer XR18",
   "repository": "github:j-stbs/xr18-monitores",
   "homepage": "https://j-stbs.github.io/xr18-monitores-manual/",

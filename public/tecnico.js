@@ -2,6 +2,7 @@
 // Modo técnico: control completo de la consola (protegido por PIN).
 {
   const { S, el, $, pad2, clamp } = XR;
+  const { preguntar } = XRDialogo;
   let layer = localStorage.getItem('tec-layer') || 'lr'; // 'lr' | 'b1'..'b6' | 'f1'..'f4'
   let authed = false;
 
@@ -73,6 +74,8 @@
     const root = XR.strip({
       name: XR.stripName(s), sub, color: XR.stripColor(s), addr, panAddr, meter: s.meter,
       muteAddr: s.base + '/mix/on', muteMode: 'button', soloAddr: SOLO.strip(s), alerta: true,
+      lrAddr: kind === 'l' ? s.base + '/mix/lr' : null, // en la capa del Main, avisa si el canal no sale por él
+      onLr: () => (s.kind === 'ch' ? openChannel(s, 'can') : /^fx\d$/.test(s.id) ? openFx(Number(s.id.slice(2))) : openRename(s.base, XR.stripName(s), true)),
       onScribble: () => (s.kind === 'ch' ? openChannel(s) : /^fx\d$/.test(s.id) ? openFx(Number(s.id.slice(2))) : openRename(s.base, XR.stripName(s))),
     });
     if (s.kind === 'ch') {
@@ -157,6 +160,7 @@
     XR.paged(main, 't' + layer, groups, masters, { extra: muteBar() });
     if ($('chDlg').open) reabrir?.();
     if ($('nameDlg').open) reabrirNombre?.();
+    if ($('roDlg').open) roPinta?.(true); // sus controles también se vigilan de nuevo
   }
 
   $('layer').onchange = (e) => { layer = e.target.value; localStorage.setItem('tec-layer', layer); render(); };
@@ -382,7 +386,7 @@
   }
 
   // ---------------------------------------------------------------- Panel de canal
-  let current = null, currentTab = 'eq', redraw = null, rtaTimer = null, asisPaint = null;
+  let current = null, currentTab = 'can', redraw = null, rtaTimer = null, asisPaint = null;
   let reabrir = null; // vuelve a pintar el editor abierto (canal, salida o efecto) tras un cambio de estructura
   const asisSel = {};
   const asisEq = {}; // canal -> EQ (1 o 2) en la que aplicar la propuesta
@@ -474,6 +478,127 @@
     return bar;
   }
 
+  // ---------------------------------------------------------------- Piezas del editor de canal
+  // Desactiva un control si la consola no ha dicho cuánto vale (versión de firmware sin ese ajuste).
+  const siResponde = (nodo, addr) => { XR.watch(addr, () => { const no = S.state[addr] === undefined; nodo.classList.toggle('sinresp', no); if ('disabled' in nodo) nodo.disabled = no; }); return nodo; };
+  // Salida al Main L/R: apagada, el canal no se oye en la sala aunque su fader esté arriba.
+  function botonMain(b) {
+    const a = b + '/mix/lr', bt = el('button', 'mainlr'), t = el('b', '', 'Main L/R'), d = el('small');
+    bt.type = 'button';
+    bt.append(el('i', 'luz'), t, d);
+    bt.onclick = () => XR.send(a, S.state[a] ? 0 : 1);
+    XR.watch(a, () => {
+      const v = S.state[a];
+      bt.classList.toggle('on', !!v); bt.classList.toggle('no', v === 0);
+      bt.setAttribute('aria-pressed', String(!!v));
+      d.textContent = v === undefined ? 'La consola no ha dicho su estado' : v ? 'Encendido: sale por la sala' : 'Apagado: no se oye en la sala';
+    });
+    return siResponde(bt, a);
+  }
+  function botonEstereo(c) {
+    const i = c % 2 ? c : c - 1, a = `/config/chlink/${i}-${i + 1}`, bt = el('button', 'tg', `Estéreo ${i}-${i + 1}`);
+    bt.type = 'button';
+    bt.title = 'Enlaza los dos canales: lo que cambies en uno cambia también en el otro';
+    bt.onclick = async () => {
+      if (S.state[a]) { XR.send(a, 0); return; }
+      const n = (k) => S.state[`/ch/${pad2(k)}/config/name`] || 'Canal ' + k;
+      if (await preguntar({ titulo: `¿Enlazar los canales ${i} y ${i + 1}?`, si: 'Enlazar', texto: `«${n(i)}» y «${n(i + 1)}» funcionarán como un par estéreo: lo que cambies en uno cambiará también en el otro. Úsalo solo si llevan la misma fuente en estéreo.` })) XR.send(a, 1);
+    };
+    XR.watch(a, () => bt.classList.toggle('on', !!S.state[a]));
+    return siResponde(bt, a);
+  }
+  function botonUsb(s) {
+    const a = s.base + '/preamp/rtnsw', bt = el('button', 'tg warn', 'Retorno USB');
+    bt.type = 'button';
+    bt.title = 'El canal suena con lo que manda el ordenador por USB, en vez de con su entrada';
+    bt.onclick = async () => {
+      const v = S.state[a] ? 0 : 1;
+      if (XR.meterDb(s.meter) > -50 && !await preguntar({ titulo: v ? '¿Tomar el retorno USB?' : '¿Volver a su entrada?', si: 'Cambiar', texto: `${XR.stripName(s)} tiene señal ahora. Dejará de sonar lo que entra por este canal.` })) return;
+      XR.send(a, v);
+    };
+    XR.watch(a, () => bt.classList.toggle('on', !!S.state[a]));
+    return siResponde(bt, a);
+  }
+  const ajusteUsb = (b) => siResponde(param('Ajuste USB', b + '/preamp/rtntrim', lin(-18, 18), dbf, 0.5), b + '/preamp/rtntrim');
+  const nombreMute = (g) => (S.muteNombres[g - 1] ? `${g} · ${S.muteNombres[g - 1]}` : `Mute ${g}`);
+  // Máscaras de bits de la consola: bit 0 = DCA/grupo 1 ... bit 3 = DCA/grupo 4.
+  function bits(addr, label, names) {
+    const r = el('div', 'asg');
+    r.append(el('span', 'asgl', label));
+    for (let i = 0; i < 4; i++) {
+      const bt = el('button', 'tg', names(i + 1));
+      bt.type = 'button';
+      bt.onclick = () => XR.send(addr, (S.state[addr] ?? 0) ^ (1 << i));
+      XR.watch(addr, () => bt.classList.toggle('on', !!((S.state[addr] ?? 0) & (1 << i))));
+      r.append(bt);
+    }
+    return r;
+  }
+  // Inserción de un efecto en el canal (de-esser, compresor de válvulas…): FxNA / FxNB son las dos mitades del FX N.
+  const opsInsercion = () => ['Ninguno', ...[1, 2, 3, 4].flatMap((f) => ['A', 'B'].map((l) => `FX ${f}${l} · ${XREfectos.nombre(S.state[`/fx/${f}/type`])}`))];
+  // Reducción de ganancia en vivo: i = índice en /meters/6 (gates 0-15, compresores 16-31).
+  function medidorGr(i, tope) {
+    const fila = el('div', 'prm grm'), bar = el('div', 'grb'), lleno = el('i'), txt = el('output', '', '—');
+    bar.append(lleno);
+    fila.title = 'Cuánto está bajando la señal ahora mismo';
+    fila.append(el('span', '', 'Reducción'), bar, txt);
+    let v = 0;
+    return { fila, pinta() {
+      const x = S.reduccion?.[i];
+      if (x === undefined) return;
+      v = Math.max(x, v - 1.5); // sube al momento y baja despacio, para que se pueda leer
+      lleno.style.width = clamp(v / tope) * 100 + '%';
+      txt.textContent = v < 0.3 ? '0 dB' : '−' + v.toFixed(1) + ' dB';
+    } };
+  }
+  function pedirReduccion() {
+    const pedir = () => { if ($('chDlg').open) XR.post('api/reduccion', {}); };
+    XR.post('api/reduccion', {});
+    rtaTimer = setInterval(pedir, 4000);
+  }
+
+  // Pestaña «Canal»: todo el canal de un vistazo, como la pestaña Channel de X AIR Edit.
+  function fichaCanal(s, body) {
+    const b = s.base, c = Number(s.id.slice(2)), num = pad2(c);
+    const tarjeta = (titulo, tab, ...hijos) => {
+      const t = el('section', 'fc'), h = el('div', 'fch');
+      h.append(el('h3', '', titulo));
+      if (tab) { const m = el('button', 'fcm', 'Todo ›'); m.type = 'button'; m.title = `Abrir ${titulo} con todos sus ajustes`; m.onclick = () => openChannel(s, tab); h.append(m); }
+      t.append(h, ...hijos);
+      return t;
+    };
+    const lienzo = (tab, tit) => { const cv = el('canvas', 'graph mini'); cv.title = tit; cv.onclick = () => openChannel(s, tab); return cv; };
+    const cvG = lienzo('gate', 'Abrir el gate'), cvE = lienzo('eq', 'Abrir la EQ'), cvD = lienzo('dyn', 'Abrir el compresor');
+    const grG = medidorGr(c - 1, 60), grD = medidorGr(15 + c, 18);
+    const fdb = (x) => XR.fmtDb(x) + ' dB';
+    const pan = (a, t = 'Panorama') => { const p = param(t, a, (x) => x, (v) => (Math.abs(v - 0.5) < 0.01 ? 'C' : (v < 0.5 ? 'L ' : 'R ') + Math.round(Math.abs(v - 0.5) * 200)), 0.5); p.classList.add('pan0'); return p; };
+    const mezclas = box(), efectos = box();
+    for (let n = 1; n <= 6; n++) {
+      if (linked(n) && n % 2 === 0) continue;
+      const p = param(`${linked(n) ? `${n}-${n + 1}` : n} · ${XR.busName(n)}`, `${b}/mix/${pad2(n)}/level`, (x) => x, fdb);
+      p.style.setProperty('--acc', XR.colorOf(S.state[`/bus/${n}/config/color`] ?? 0).c);
+      mezclas.append(p);
+      if (linked(n)) mezclas.append(pan(`${b}/mix/${pad2(n)}/pan`, 'Panorama'));
+    }
+    for (let f = 1; f <= 4; f++) efectos.append(param(`${f} · ${fxName(f)}`, `${b}/mix/${pad2(6 + f)}/level`, (x) => x, fdb));
+    const g = el('div', 'fcs');
+    g.append(
+      tarjeta('Salida', null, botonMain(b), box(param('Fader', b + '/mix/fader', (x) => x, fdb), pan(b + '/mix/pan')),
+        bits(b + '/grp/dca', 'DCA', dcaName), bits(b + '/grp/mute', 'Grupos de mute', nombreMute)),
+      tarjeta('Entrada', 'in', rowOf(botonUsb(s), toggle('48V', `/headamp/${num}/phantom`, 'warn'), toggle('Ø Polaridad', b + '/preamp/invert'), botonEstereo(c)),
+        box(param('Ganancia', `/headamp/${num}/gain`, lin(-12, 60), dbf), ajusteUsb(b)),
+        rowOf(toggle('Inserción FX', b + '/insert/on')), choice('Efecto', b + '/insert/sel', opsInsercion())),
+      tarjeta('Gate', 'gate', cvG, rowOf(toggle('Gate', b + '/gate/on')), box(param('Umbral', b + '/gate/thr', lin(-80, 0), dbf), grG.fila)),
+      tarjeta('EQ', 'eq', cvE, rowOf(toggle('EQ', b + '/eq/on'), toggle('Paso alto', b + '/preamp/hpon')), box(param('Paso alto', b + '/preamp/hpf', HPF, hz))),
+      tarjeta('Compresor', 'dyn', cvD, rowOf(toggle('Compresor', b + '/dyn/on')), box(param('Umbral', b + '/dyn/thr', lin(-60, 0), dbf), grD.fila)),
+      tarjeta('Envíos a mezclas', null, mezclas),
+      tarjeta('Envíos a efectos', null, efectos),
+    );
+    body.append(g);
+    redraw = () => { drawTransfer(cvG, 'gate', b, s.meter); drawEq(cvE, b, { sinPuntos: true }); drawTransfer(cvD, 'dyn', b, s.meter); grG.pinta(); grD.pinta(); };
+    pedirReduccion();
+  }
+
   function openChannel(s, tab = currentTab) {
     current = s; currentTab = tab;
     reabrir = () => openChannel(current, currentTab);
@@ -495,7 +620,7 @@
     head.append(prev, el('strong', '', 'Canal ' + Number(num)), next, nameInput(b, s.label), colorPicker(b), el('span', 'sp'), copiar, close);
     const tabs = el('div', 'tabs');
     const body = el('div', 'tabbody');
-    const T = { in: 'Entrada', gate: 'Gate', eq: 'EQ', dyn: 'Compresor', asis: 'Asistente ✦', grp: 'Asignar' };
+    const T = { can: 'Canal', in: 'Entrada', gate: 'Gate', eq: 'EQ', dyn: 'Compresor', asis: 'Asistente ✦', grp: 'Asignar' };
     const PW = { gate: '/gate/on', eq: '/eq/on', dyn: '/dyn/on' }; // punto verde = bloque encendido
     const dots = [];
     for (const [k, t] of Object.entries(T)) {
@@ -530,24 +655,12 @@
     redraw = null;
     clearInterval(rtaTimer);
 
-    if (tab === 'grp') {
-      // Máscaras de bits de la consola: bit 0 = DCA/grupo 1 ... bit 3 = DCA/grupo 4.
-      const bits = (addr, label, names) => {
-        const r = el('div', 'asg');
-        r.append(el('span', 'asgl', label));
-        for (let i = 0; i < 4; i++) {
-          const bt = el('button', 'tg', names(i + 1));
-          bt.type = 'button';
-          bt.onclick = () => XR.send(addr, (S.state[addr] ?? 0) ^ (1 << i));
-          XR.watch(addr, () => bt.classList.toggle('on', !!((S.state[addr] ?? 0) & (1 << i))));
-          r.append(bt);
-        }
-        return r;
-      };
+    if (tab === 'can') fichaCanal(s, body);
+    else if (tab === 'grp') {
       body.append(
         bits(b + '/grp/dca', 'DCA', dcaName),
-        bits(b + '/grp/mute', 'Grupos de mute', (g) => (S.muteNombres[g - 1] ? `${g} · ${S.muteNombres[g - 1]}` : `Mute ${g}`)),
-        rowOf(toggle('Enviar a Main LR', b + '/mix/lr')),
+        bits(b + '/grp/mute', 'Grupos de mute', nombreMute),
+        botonMain(b),
         el('p', 'note', 'Un canal puede estar en varios DCA y grupos de mute a la vez. Los botones de mute están arriba, junto a las páginas; toca «Mute» junto a ellos para poner nombre a cada grupo y elegir sus canales (también desde aquí). Tocando el nombre de un DCA eliges sus canales.'),
       );
     } else if (tab === 'in') {
@@ -572,9 +685,9 @@
       };
       body.append(mt, el('p', 'note', 'Que cante o hable a su volumen real. Busca picos en la zona marcada (−18 a −6 dB): con margen y sin llegar a rojo.'));
       body.append(
-        rowOf(toggle('48V', `/headamp/${num}/phantom`, 'warn'), toggle('Ø Polaridad', b + '/preamp/invert'), toggle('HPF', b + '/preamp/hpon')),
-        box(param('Ganancia', `/headamp/${num}/gain`, lin(-12, 60), dbf), param('HPF', b + '/preamp/hpf', HPF, hz)),
-        el('p', 'note', 'Ganancia y 48V corresponden a la entrada física ' + Number(num) + '. Cuidado con el 48V en micrófonos de cinta.'),
+        rowOf(botonUsb(s), toggle('48V', `/headamp/${num}/phantom`, 'warn'), toggle('Ø Polaridad', b + '/preamp/invert'), botonEstereo(Number(num)), toggle('HPF', b + '/preamp/hpon')),
+        box(param('Ganancia', `/headamp/${num}/gain`, lin(-12, 60), dbf), ajusteUsb(b), param('HPF', b + '/preamp/hpf', HPF, hz)),
+        el('p', 'note', 'Ganancia y 48V corresponden a la entrada física ' + Number(num) + '. Cuidado con el 48V en micrófonos de cinta. «Retorno USB» hace que el canal suene con lo que manda el ordenador; «Ajuste USB» sube o baja ese retorno.'),
       );
       const ag = el('button', '', 'Asistente de ganancia para este canal');
       ag.type = 'button';
@@ -582,31 +695,31 @@
       ag.onclick = () => openGanancia(Number(num));
       body.append(rowOf(ag, el('span', 'note', 'Mide unos segundos mientras canta o toca fuerte y propone la ganancia para dejar los picos en −12 dB (o −18 dB).')));
     } else if (tab === 'gate') {
-      const cv = el('canvas', 'graph');
+      const cv = el('canvas', 'graph'), gr = medidorGr(Number(num) - 1, 60);
       body.append(el('div', 'two'));
       body.firstChild.append(cv, box(
         rowOf(toggle('Gate ON', b + '/gate/on')),
         choice('Modo', b + '/gate/mode', ['Expansor 2:1', 'Expansor 3:1', 'Expansor 4:1', 'Gate', 'Ducker']),
         param('Umbral', b + '/gate/thr', lin(-80, 0), dbf), param('Rango', b + '/gate/range', lin(3, 60), (v) => v.toFixed(1) + ' dB'),
         param('Ataque', b + '/gate/attack', lin(0, 120), ms), param('Hold', b + '/gate/hold', logm(0.02, 2000), ms),
-        param('Release', b + '/gate/release', logm(5, 4000), ms),
+        param('Release', b + '/gate/release', logm(5, 4000), ms), gr.fila,
       ));
-      redraw = () => drawTransfer(cv, 'gate', b, s.meter);
+      redraw = () => { drawTransfer(cv, 'gate', b, s.meter); gr.pinta(); };
+      pedirReduccion();
     } else if (tab === 'dyn') {
-      const cv = el('canvas', 'graph');
+      const cv = el('canvas', 'graph'), gr = medidorGr(15 + Number(num), 18);
       body.append(el('div', 'two'));
       const dyn = dynBox(b);
-      // Inserción de un efecto en el canal (de-esser, compresor de válvulas…): FxNA / FxNB son las dos mitades del FX N.
-      const opts = ['Ninguno'];
-      for (const f of [1, 2, 3, 4]) for (const lado of ['A', 'B']) opts.push(`FX ${f}${lado} · ${XREfectos.nombre(S.state[`/fx/${f}/type`])}`);
+      const opts = opsInsercion();
       const abrir = el('button', '', 'Abrir el efecto');
       abrir.type = 'button';
       abrir.onclick = () => { const v = S.state[b + '/insert/sel'] || 0; if (v) openFx(Math.ceil(v / 2)); };
-      dyn.append(el('h4', 'sub', 'Inserción de efecto'), rowOf(toggle('Inserción ON', b + '/insert/on')),
+      dyn.append(gr.fila, el('h4', 'sub', 'Inserción de efecto'), rowOf(toggle('Inserción ON', b + '/insert/on')),
         choice('Efecto', b + '/insert/sel', opts), rowOf(abrir),
         el('p', 'note', 'A y B son las dos mitades del efecto: con un efecto doble (dos mitades independientes) cada canal usa la suya. Un efecto insertado ya no sirve como envío.'));
       body.firstChild.append(cv, dyn);
-      redraw = () => drawTransfer(cv, 'dyn', b, s.meter);
+      redraw = () => { drawTransfer(cv, 'dyn', b, s.meter); gr.pinta(); };
+      pedirReduccion();
     } else if (tab === 'eq') {
       const ch = Number(num);
       const cv = el('canvas', 'graph eq');
@@ -692,6 +805,7 @@
           ['Sus seis hijos cantaban salmos con sencillez.', 2.4], ['', 0.8], ['Hoy leeremos juntos el capítulo tres.', 2.4]],
         voz: [['Una estrofa a su volumen normal', 4], ['El estribillo, como en la parte más fuerte', 4]],
         coros: [['El estribillo todos juntos, cada uno a su volumen', 5], ['Una nota larga en «aaa»', 3]],
+        'bombo-suave': [['Golpes sueltos, uno por segundo, como en la canción', 4], ['Un ritmo de la canción más fuerte', 4]],
         bombo: [['Golpes sueltos, uno por segundo, como en la canción', 4], ['Un ritmo de la canción más fuerte', 4]],
         caja: [['Golpes sueltos, a volumen de canción', 3], ['Un ritmo con caja y algún golpe fuerte', 5]],
         toms: [['Golpes sueltos en este tom, a volumen de canción', 4], ['Un redoble por los toms', 4]],
@@ -704,9 +818,9 @@
       };
       // Perfiles: voces e instrumentos (los mismos nombres que PERFILES en analizador.js).
       const PERFILES = [['Voces', [['voz', 'Voz cantada'], ['coros', 'Coros'], ['habla', 'Voz hablada']]],
-        ['Batería', [['bombo', 'Bombo'], ['caja', 'Caja'], ['toms', 'Tom'], ['overheads', 'Overheads / platos']]],
+        ['Batería', [['bombo', 'Bombo (con pegada)'], ['bombo-suave', 'Bombo (suave)'], ['caja', 'Caja'], ['toms', 'Tom'], ['overheads', 'Overheads / platos']]],
         ['Instrumentos', [['bajo', 'Bajo'], ['guitarra', 'Guitarra eléctrica'], ['acustica', 'Guitarra acústica'], ['teclado', 'Teclado / piano'], ['viento', 'Viento (saxo, trompeta, flauta)']]]];
-      const GOLPES = new Set(['bombo', 'caja', 'toms']); // golpes sueltos: entre medias hay silencio
+      const GOLPES = new Set(['bombo', 'bombo-suave', 'caja', 'toms']); // golpes sueltos: entre medias hay silencio
       const esVoz = () => ['voz', 'coros', 'habla'].includes(perfil.value);
       // Perfil propuesto según el nombre del canal (si no se eligió antes uno para este canal).
       const porNombre = (n) => {
@@ -1148,7 +1262,7 @@
         const g = geqBox(XREfectos.GEQ_BANDAS.map((f) => `${b}/geq/${f}`), XREfectos.GEQ_BANDAS.map(geqEtiqueta));
         const plano = el('button', 'sm', 'Poner todo a 0 dB');
         plano.type = 'button';
-        plano.onclick = () => { if (confirm('¿Poner las 31 bandas a 0 dB?')) XREfectos.GEQ_BANDAS.forEach((f) => XR.send(`${b}/geq/${f}`, 0.5)); };
+        plano.onclick = async () => { if (await preguntar({ titulo: '¿Poner las 31 bandas a 0 dB?', si: 'Poner a 0 dB' })) XREfectos.GEQ_BANDAS.forEach((f) => XR.send(`${b}/geq/${f}`, 0.5)); };
         body.append(g, rowOf(plano, el('span', 'note', modo === 2
           ? 'TrueEQ corrige la interacción entre bandas vecinas: la curva sale como la dibujas.'
           : 'Arrastra cada barra arriba o abajo; doble clic la deja a 0 dB.')),
@@ -1539,9 +1653,9 @@
       sel.append(og);
     }
     if (tipo === undefined) sel.selectedIndex = -1; else sel.value = tipo;
-    sel.onchange = () => {
+    sel.onchange = async () => {
       const t = Number(sel.value);
-      if (confirm(`¿Cambiar FX ${f} a «${XREfectos.TIPOS[t].n}»? La consola carga sus valores por defecto.`)) XR.send(`/fx/${f}/type`, t);
+      if (await preguntar({ titulo: `¿Cambiar FX ${f} a «${XREfectos.TIPOS[t].n}»?`, si: 'Cambiar', texto: 'La consola carga sus valores por defecto.' })) XR.send(`/fx/${f}/type`, t);
       else sel.value = tipo;
     };
     const tipoRow = el('div', 'sel-row');
@@ -1553,7 +1667,7 @@
     else {
       body.append(box(
         param('Envío (master)', `/fxsend/${f}/mix/fader`, (x) => x, (x) => XR.fmtDb(x) + ' dB', 0.75),
-        rowOf(toggle('Envío ON', `/fxsend/${f}/mix/on`)),
+        rowOf(toggle('Envío ON', `/fxsend/${f}/mix/on`)), ...(rtn ? [botonMain(rtn.base)] : []),
       ), el('p', 'note', `Abajo, cuánto manda cada canal a este efecto (también con «FX ${f} · ${fxName(f)}» en el selector de capa de arriba). El retorno (fader de la izquierda) es lo que se oye del efecto.`));
     }
 
@@ -1634,91 +1748,26 @@
     const vistaLbl = el('p', 'note');
     const clear = el('button', 'sm', 'Borrar todas las muescas');
     clear.type = 'button';
-    clear.onclick = () => { if (confirm('¿Quitar todas las muescas que puso el detector en todas las salidas?')) post({ accion: 'limpiar' }); };
+    clear.onclick = async () => { if (await preguntar({ titulo: '¿Borrar todas las muescas?', si: 'Borrar', peligro: true, texto: 'Se quitan las que puso el detector en todas las salidas. Tu propia EQ no cambia.' })) post({ accion: 'limpiar' }); };
     const help = el('details', 'fbhelp');
     help.append(el('summary', '', 'Cómo se usa'), el('p', 'note',
       'Prueba de sonido: sin música, enciende el detector y sube poco a poco el fader de una salida hasta que acople; el detector se queda escuchando la salida cuyo fader mueves, localiza el acople y corta con una muesca estrecha (Q 10). En "Proponer" confirmas cada corte; en "Auto" corta solo y profundiza si sigue. Cada salida usa las bandas libres de su propia EQ (casillas vacías); nunca toca las tuyas (grises). Toca una muesca naranja para quitarla. Las salidas de in-ears no acoplan por el aire: desactívalas para que el resto se revise más a menudo. No abras el RTA en la MIX-APP mientras esté encendido.'));
     const body = el('div', 'tabbody fbbody');
-    const roBox = el('div', 'ro');
-    roBox.hidden = true;
-    body.append(roBox, ctl, status, rows, vistaLbl, cv, rowOf(clear, help));
-    // Ring-out guiado: sube solo el fader de una salida hasta que acopla, corta, retrocede y sigue.
-    const sdb = (d) => (d > 0 ? '+' : '') + d.toFixed(1) + ' dB';
-    const empezarRo = async (o) => {
-      if (!confirm(`Ring-out de ${o.nombre}${o.sub ? ' · ' + o.sub : ''}\n\nLa app subirá sola el fader de esta salida, 1 dB cada poco, hasta que acople (como mucho 12 dB por encima de su nivel). Cada acople se corta con una muesca y el fader baja 4 dB. Al terminar vuelve a un nivel seguro.\n\nSin música y sin que nadie hable, con los micrófonos abiertos como en el culto. Si tocas el fader, sigues tú a mano.\n\n¿Empezar?`)) return;
-      const r = await post({ accion: 'ringout', salida: o.id });
-      if (r && !r.ok) alert(r.status === 422 ? 'Esta salida tiene la EQ gráfica: el detector solo puede poner muescas en la paramétrica.' : r.status === 409 ? 'Ahora no se puede: hay otro ring-out o el asistente está escuchando un canal.' : 'No se pudo empezar el ring-out.');
-    };
-    let roKey = '';
-    const pintaRo = (R) => {
-      roBox.hidden = !R;
-      const k = JSON.stringify(R);
-      if (!R || k === roKey) return;
-      roKey = k;
-      roBox.innerHTML = '';
-      const FASE = { subiendo: 'Subiendo', pausa: 'Acople cortado', manual: 'A mano', fin: 'Terminado' };
-      roBox.append(el('h3', '', 'Ring-out · ' + R.nombre));
-      if (R.sub) roBox.lastChild.append(el('small', '', R.sub));
-      roBox.lastChild.append(el('span', 'fase ' + R.fase, FASE[R.fase] || R.fase));
-      const ult = R.acoples.at(-1);
-      if (R.fase !== 'fin') {
-        roBox.append(el('p', 'note', R.aviso || (R.fase === 'pausa' && ult ? `Acople en ${hzf(ult.f)} a ${sdb(ult.db)}: ${ult.estado === 'profundizada' ? 'muesca más honda' : 'muesca'}${ult.g != null ? ' ' + ult.g + ' dB' : ''}. El fader bajó 4 dB; sigue en un momento…`
-          : R.fase === 'manual' ? 'Sube tú el fader de esta salida, despacio. El detector corta cada acople; pulsa Terminar cuando tengas el volumen que necesitas.'
-          : 'Subiendo el fader poco a poco. Sin música y que nadie hable; los micrófonos abiertos como en el culto.')));
-        const lo = R.desde, hi = R.techo, pc = (d) => clamp((d - lo) / (hi - lo)) * 100;
-        const bar = el('div', 'robar'), fill = el('i');
-        fill.style.width = pc(R.actual) + '%';
-        bar.append(fill);
-        const ma = el('b', 'mk antes'); ma.style.left = pc(R.antes) + '%'; ma.title = 'Nivel de antes'; bar.append(ma);
-        for (const a of R.acoples) { const m = el('b', 'mk'); m.style.left = pc(a.db) + '%'; m.title = `Acople ${hzf(a.f)} a ${sdb(a.db)}`; bar.append(m); }
-        bar.append(el('span', '', `Fader ${sdb(R.actual)}`));
-        roBox.append(bar, el('p', 'note', `Antes ${sdb(R.antes)} (línea blanca) · tope de la prueba ${sdb(R.techo)} · líneas rojas: acoples`));
-      }
-      if (R.acoples.length) {
-        const ac = el('div', 'roac');
-        for (const a of R.acoples) ac.append(el('b', '', `${hzf(a.f)} · ${sdb(a.db)}${a.g != null && a.estado !== 'sin-bandas' ? ' → ' + a.g + ' dB' : ''}`));
-        roBox.append(ac);
-      }
-      if (R.fase !== 'fin') {
-        const stop = el('button', R.fase === 'manual' ? 'primary' : '', R.fase === 'manual' ? 'Terminar' : 'Parar');
-        stop.type = 'button';
-        stop.onclick = () => post({ accion: 'ringout-parar' });
-        roBox.append(rowOf(stop));
-        return;
-      }
-      // Resultado
-      const MOT = {
-        tope: 'Llegó al tope de la prueba.', suficiente: `${R.maxMuescas} muescas: más cortes ganan muy poco y dejan la voz hueca. Si necesitas más volumen, recoloca el monitor o los micrófonos.`,
-        'sin-bandas': 'No quedan bandas libres en la EQ de esta salida para más muescas.', limite: 'Un acople siguió con la muesca más honda permitida (Prof. máx.).',
-        cancelado: 'Detenido.', terminado: 'Terminado.', parado: 'Se apagó el detector.',
-      };
-      const ul = el('ul');
-      ul.append(el('li', '', MOT[R.motivo] || ''));
-      if (!R.acoples.length) ul.append(el('li', '', R.motivo === 'tope' ? `No acopló ni a ${sdb(R.maximo)}: ${sdb(R.margen)} por encima de tu nivel. Hay margen de sobra.` : 'No hubo acoples.'));
-      else {
-        const nm = new Set(R.acoples.filter((a) => a.banda).map((a) => a.banda)).size;
-        ul.append(el('li', '', `Acopló primero a ${sdb(R.primero)}. Con ${nm} ${nm === 1 ? 'muesca' : 'muescas'} ${R.exacto ? `el límite está en ${sdb(R.limite)}` : `llegó a ${sdb(R.limite)}`}: ${R.exacto ? '' : 'al menos '}${sdb(R.ganado)} más de volumen antes de acoplar.`));
-        const li = el('li', R.margen < R.colchon ? 'warn' : '', `Tu nivel de antes (${sdb(R.antes)}) queda ${R.margen.toFixed(1)} dB por debajo${R.exacto ? ' del acople' : ' de lo probado'}${R.margen < R.colchon ? `: menos de ${R.colchon} dB, muy justo.` : '.'}`);
-        ul.append(li);
-      }
-      ul.append(el('li', '', `El fader queda en ${sdb(R.final)}.`));
-      roBox.append(ul);
-      const bts = [];
-      if (R.final !== R.antes) { const b1 = el('button', '', `Volver a mi nivel (${sdb(R.antes)})`); b1.onclick = () => post({ accion: 'ringout-nivel', db: R.antes }); bts.push(b1); }
-      if (R.acoples.length && R.seguro !== R.final && R.seguro < R.limite) { const b2 = el('button', '', `Dejar en ${sdb(R.seguro)} (${R.colchon} dB bajo ${R.exacto ? 'el acople' : 'lo probado'})`); b2.onclick = () => post({ accion: 'ringout-nivel', db: R.seguro }); bts.push(b2); }
-      const ok = el('button', 'primary', 'Listo');
-      ok.onclick = () => post({ accion: 'ringout-cerrar' });
-      bts.push(ok);
-      bts.forEach((b) => (b.type = 'button'));
-      roBox.append(rowOf(...bts));
-    };
+    // Ring-out en marcha (en este u otro dispositivo): se ve y se para desde su asistente.
+    const roAviso = el('div', 'roav'), roVer = el('button', 'primary sm', 'Ver'), roTxt = el('span');
+    roVer.type = 'button';
+    roVer.onclick = () => openRingout();
+    roAviso.append(roTxt, roVer);
+    roAviso.hidden = true;
+    body.append(roAviso, ctl, status, rows, vistaLbl, cv, rowOf(clear, help));
     dlg.append(head, body);
 
     let lastKey = '';
     const paint = () => {
       const A = S.acoples;
       if (!A.salidas) return;
-      pintaRo(A.ringout);
+      roAviso.hidden = !A.ringout;
+      if (A.ringout) roTxt.textContent = A.ringout.fase === 'fin' ? `Ring-out de ${A.ringout.nombre}: terminado.` : `Ring-out de ${A.ringout.nombre} en marcha.`;
       const on = !!A.activo;
       power.textContent = on ? 'Encendido' : 'Apagado';
       power.classList.toggle('on', on);
@@ -1770,9 +1819,9 @@
         }
         const rb = el('button', 'sm rob', 'Ring-out');
         rb.type = 'button';
-        rb.disabled = roOn || o.geq;
-        rb.title = o.geq ? 'Con la EQ gráfica no se pueden poner muescas' : 'Subir el fader solo hasta que acople y cortar cada acople (prueba de sonido)';
-        rb.onclick = () => empezarRo(o);
+        rb.disabled = roOn;
+        rb.title = 'Asistente paso a paso: busca los acoples de esta salida y los corta';
+        rb.onclick = () => openRingout(o.id);
         r.append(cb, name, slots, rb);
         // Acoples pendientes de esta salida (modo Proponer)
         for (const e of lista.filter((x) => x.salida === o.id && (x.estado === 'pendiente' || x.estado === 'persiste'))) {
@@ -1800,10 +1849,232 @@
   $('fbdDlg').addEventListener('close', () => (fbdPaint = null));
   setInterval(() => { if (fbdPaint && $('fbdDlg').open) fbdPaint(); }, 150);
 
+  // ---------------------------------------------------------------- Asistente de ring-out
+  // Cuatro pasos: elegir la salida, preparar la sala, escuchar (el servidor sube el fader y corta) y resultado.
+  const sdb = (d) => (d > 0 ? '+' : d < 0 ? '−' : '') + Math.abs(d).toFixed(1) + ' dB';
+  const PASOS_RO = ['Salida', 'Preparar', 'Escuchar', 'Resultado'];
+  // Lo que hay que confirmar a mano. Se recuerda mientras la página esté abierta: al pasar a otra salida sigue marcado.
+  const CONFIRMA_RO = [
+    ['silencio', 'La música está parada y nadie habla ni canta'],
+    ['micros', 'Los micrófonos están abiertos y en su sitio, como en el servicio'],
+    ['aviso', 'Avisé a la gente: puede pitar unos segundos. Nadie lleva los in-ears puestos'],
+  ];
+  const roW = { paso: 0, salida: null, listo: new Set(), auto: true, error: '' };
+  let roPinta = null;
+  function openRingout(id) {
+    const dlg = $('roDlg');
+    const post = (o) => XR.post('api/acoples', o);
+    const RO = () => S.acoples.ringout || null;
+    const salida = () => (S.acoples.salidas || []).find((o) => o.id === roW.salida);
+    const marcha = () => !!RO() && RO().fase !== 'fin';
+    if (RO()) roW.salida = RO().salida;
+    else if (id) { roW.salida = id; roW.paso = 1; } else roW.paso = 0;
+    roW.error = '';
+
+    dlg.innerHTML = '';
+    const head = el('div', 'chhead'), pasos = el('ol', 'ropasos'), body = el('div', 'tabbody robody'), pie = el('div', 'ropie');
+    const cerrar = el('button', 'step x', '✕');
+    cerrar.type = 'button'; cerrar.title = 'Cerrar (Esc)'; cerrar.setAttribute('aria-label', 'Cerrar');
+    cerrar.onclick = () => dlg.close();
+    PASOS_RO.forEach((t, i) => { const li = el('li'); li.append(el('b', '', String(i + 1)), el('span', '', t)); pasos.append(li); });
+    head.append(el('strong', '', 'Ring-out'), pasos, el('span', 'sp'), cerrar);
+    dlg.append(head, body, pie);
+    const bot = (t, clase, fn) => { const b = el('button', clase, t); b.type = 'button'; b.onclick = fn; return b; };
+    const titulo = (t, sub) => { const h = el('h2', '', t); if (sub) h.append(el('small', '', sub)); return h; };
+    const nombreSal = (o) => o.nombre + (o.sub ? ' · ' + o.sub : '');
+
+    const VISTAS = [
+      // 1. Elegir la salida
+      () => {
+        body.append(titulo('¿Qué salida vas a afinar?'),
+          el('p', 'note', 'El ring-out busca las frecuencias que acoplan en un altavoz y las corta, para poder subir más el volumen sin pitidos. Se hace con una salida cada vez. Los in-ears no lo necesitan: no acoplan por el aire.'));
+        const g = el('div', 'rosal');
+        body.append(g);
+        let k = '';
+        return () => {
+          const L = S.acoples.salidas || [], nk = JSON.stringify([L.map((o) => [o.id, o.nombre, o.sub, o.libres, o.geq, o.silenciada, o.hecho]), roW.salida]);
+          if (nk === k) return;
+          k = nk;
+          g.innerHTML = '';
+          for (const o of L) {
+            const c = bot('', 'rosb' + (o.id === roW.salida ? ' sel' : '') + (o.hecho ? ' ok' : ''), () => { roW.salida = o.id; roW.paso = 1; render(); });
+            const est = o.hecho ? `Hecho a las ${new Date(o.hecho.t).toLocaleTimeString(XR.idioma, { hour: '2-digit', minute: '2-digit' })}`
+              : o.silenciada ? 'En mute' : o.geq ? 'Con EQ gráfica' : `${o.libres} de 6 bandas libres`;
+            c.append(el('b', '', o.nombre), el('span', '', o.sub || (o.id === 'lr' ? 'Altavoces de la sala' : '')), el('small', '', est));
+            g.append(c);
+          }
+        };
+      },
+      // 2. Preparar
+      () => {
+        const o0 = salida();
+        if (!o0) { roW.paso = 0; return VISTAS[0](); }
+        body.append(titulo('Prepara la sala', nombreSal(o0)));
+        const cols = el('div', 'rocols'), a = el('section'), b = el('section');
+        const auto = el('div', 'rochk');
+        a.append(el('h3', '', 'La app comprueba'), auto);
+        const conf = el('div', 'rochk');
+        b.append(el('h3', '', 'Confirma tú'), conf);
+        for (const [k, t] of CONFIRMA_RO) {
+          const lab = el('label', 'roc'), cb = el('input');
+          cb.type = 'checkbox'; cb.checked = roW.listo.has(k);
+          cb.onchange = () => { cb.checked ? roW.listo.add(k) : roW.listo.delete(k); roPinta?.(); };
+          lab.append(cb, el('span', '', t));
+          conf.append(lab);
+        }
+        const seg = el('div', 'seg'), nota = el('p', 'note');
+        const modo = () => {
+          seg.innerHTML = '';
+          for (const [v, t] of [[true, 'La app'], [false, 'Yo, a mano']]) seg.append(bot(t, roW.auto === v ? 'sel' : '', () => { roW.auto = v; modo(); }));
+          nota.textContent = roW.auto ? 'Sube 1 dB cada poco. En cada acople corta, baja 4 dB y sigue. Puedes parar cuando quieras.' : 'Tú subes el fader despacio, en la app o en la consola. La app corta cada acople.';
+        };
+        modo();
+        b.append(el('h3', '', '¿Quién sube el volumen?'), seg, nota);
+        cols.append(a, b);
+        const err = el('p', 'note err');
+        body.append(cols, err);
+        const ir = bot('Empezar', 'primary gr', async () => {
+          ir.disabled = true; roW.error = '';
+          const r = await post({ accion: 'ringout', salida: roW.salida, auto: roW.auto });
+          if (!r?.ok) roW.error = r?.status === 422 ? 'Esta salida usa la EQ gráfica: pásala a paramétrica para poder cortar.' : r?.status === 423 ? 'Esta salida está en mute.' : r?.status === 409 ? 'Ahora no se puede: hay otro ring-out en marcha o el asistente está escuchando un canal.' : 'No se pudo empezar. Comprueba la conexión y vuelve a probar.';
+        });
+        pie.append(bot('‹ Otra salida', '', () => { roW.paso = 0; render(); }), ir);
+        const fila = () => { const d = el('div', 'roc'), i = el('i'), t = el('span'), h = el('span', 'rob'); d.append(i, t, h); auto.append(d); let k = ''; return (est, txt, arreglo) => { d.className = 'roc ' + est; i.textContent = est === 'ok' ? '✓' : '!'; t.textContent = txt; const nk = arreglo ? arreglo[0] : ''; if (nk !== k) { k = nk; h.innerHTML = ''; if (arreglo) h.append(bot(arreglo[0], 'sm', arreglo[1])); } }; };
+        const fEq = fila(), fMute = fila(), fBan = fila(), fNiv = fila(), fFad = fila();
+        const medidor = o0.id === 'lr' ? S.meterMap.lr : S.meterMap.bus[Number(o0.id.slice(1)) - 1];
+        let niv = -90;
+        return () => {
+          const o = salida();
+          if (!o) return;
+          fEq(o.geq ? 'mal' : 'ok', o.geq ? 'Usa la EQ gráfica: ahí no se pueden poner cortes estrechos' : 'EQ paramétrica', o.geq && ['Cambiar', async () => {
+            if (await preguntar({ titulo: '¿Pasar a la EQ paramétrica?', si: 'Cambiar', texto: 'La curva de la EQ gráfica de esta salida dejará de sonar. La consola la guarda: puedes volver a ella en Salidas.' })) XR.send(o.base + '/eq/mode', 0);
+          }]);
+          fMute(o.silenciada ? 'mal' : 'ok', o.silenciada ? 'La salida está en mute' : 'La salida suena', o.silenciada && ['Quitar el mute', () => XR.send(o.base + '/mix/on', 1)]);
+          fBan(o.libres ? o.libres < 3 ? 'ojo' : 'ok' : 'mal', o.libres ? `${o.libres} de 6 bandas de EQ libres para cortar` : 'No quedan bandas de EQ libres en esta salida');
+          niv = Math.max(XR.meterDb(medidor), niv - 1);
+          fNiv(niv > -40 ? 'ojo' : 'ok', niv > -40 ? `Suena algo por esta salida (${sdb(Math.round(niv)).replace('.0', '')}): para la música` : 'Silencio en la salida');
+          const desde = Math.max(XR.toDb(S.state[o.base + '/mix/fader'] ?? 0), -30), techo = Math.min(10, desde + 12);
+          fFad('ok', `Empieza en ${sdb(desde)} y sube como mucho hasta ${sdb(techo)}`);
+          const faltan = CONFIRMA_RO.filter(([k]) => !roW.listo.has(k)).length;
+          ir.disabled = o.geq || o.silenciada || !o.libres || faltan > 0;
+          ir.textContent = faltan ? `Confirma ${faltan === 1 ? 'el punto que falta' : `los ${faltan} puntos`}` : 'Empezar';
+          err.textContent = roW.error;
+        };
+      },
+      // 3. Escuchar
+      () => {
+        const R0 = RO(), o = salida(), manual = !R0.auto;
+        const fase = el('div', 'rofase'), luz = el('i'), ft = el('b'), fd = el('span');
+        fase.append(luz, ft, fd);
+        const num = el('div', 'ronum'), nv = el('b'), nt = el('span', '', 'Fader de la salida');
+        num.append(nv, nt);
+        const bar = el('div', 'robar'), fill = el('i');
+        bar.append(fill);
+        const pie2 = el('p', 'note');
+        const cv = el('canvas', 'graph fbg'), ac = el('div', 'roac');
+        body.append(titulo(manual ? 'Sube tú el fader, despacio' : 'Buscando acoples', nombreSal(R0)), fase, num, bar, pie2);
+        const faderMano = box(param('Fader', R0.fader, (x) => x, (x) => XR.fmtDb(x) + ' dB', 0.75));
+        body.append(faderMano, el('h3', '', 'Acoples cortados'), ac, cv);
+        const stop = bot('Parar', 'peligro gr', () => post({ accion: 'ringout-parar' }));
+        pie.append(stop);
+        let k = '', marcas = '';
+        return () => {
+          const R = RO();
+          if (!R) return;
+          const lo = R.desde - 4, pc = (d) => clamp((d - lo) / (R.techo - lo)) * 100, ult = R.acoples.at(-1), enMano = R.fase === 'manual' || !R.auto;
+          fill.style.width = pc(R.actual) + '%';
+          nv.textContent = sdb(R.actual);
+          const nk = JSON.stringify([R.fase, R.aviso, R.acoples, R.auto]);
+          if (o) drawEq(cv, o.base, { nb: 6, canal: 'o:' + o.id, sinPuntos: true, marcas: R.acoples.slice(-1).map((a) => ({ f: a.f, color: '#ff4d4f', texto: hzf(a.f) })) });
+          if (nk === k) return;
+          k = nk;
+          fase.className = 'rofase ' + R.fase;
+          ft.textContent = { subiendo: 'Subiendo', pausa: 'Acople cortado', manual: 'Escuchando' }[R.fase] || '';
+          fd.textContent = R.aviso || (R.fase === 'pausa' && ult ? `${hzf(ult.f)}${ult.g != null ? `: ${sdb(ult.g)}` : ''}. El fader bajó 4 dB; sigue en un momento.`
+            : R.fase === 'manual' ? 'Sube el fader poco a poco. Pulsa Terminar cuando tengas el volumen que necesitas.' : 'Silencio, por favor. Micrófonos abiertos.');
+          faderMano.hidden = !enMano;
+          stop.textContent = enMano ? 'Terminar' : 'Parar';
+          stop.className = (enMano ? 'primary' : 'peligro') + ' gr';
+          pie2.textContent = `Tu nivel de antes: ${sdb(R.antes)} (línea blanca) · tope de la prueba: ${sdb(R.techo)} · líneas rojas: acoples`;
+          const mk = JSON.stringify(R.acoples);
+          if (mk === marcas) return;
+          marcas = mk;
+          bar.querySelectorAll('.mk').forEach((m) => m.remove());
+          const linea = (d, clase, t) => { const m = el('b', 'mk ' + clase); m.style.left = pc(d) + '%'; m.title = t; bar.append(m); };
+          linea(R.antes, 'antes', 'Nivel de antes');
+          ac.innerHTML = '';
+          for (const a of R.acoples) {
+            linea(a.db, '', `Acople ${hzf(a.f)} a ${sdb(a.db)}`);
+            ac.append(el('b', '', `${hzf(a.f)}${a.g != null && a.estado !== 'sin-bandas' ? ` → ${sdb(a.g)}` : ''}`));
+          }
+          if (!R.acoples.length) ac.append(el('span', 'note', 'Ninguno todavía.'));
+        };
+      },
+      // 4. Resultado
+      () => {
+        const R = RO(), nm = new Set(R.acoples.filter((a) => a.banda).map((a) => a.banda)).size;
+        const MOT = {
+          tope: 'Llegó al tope de la prueba.', suficiente: `Con ${R.maxMuescas} cortes ya basta: más ganan muy poco y dejan la voz hueca. Si necesitas más volumen, recoloca el monitor o los micrófonos.`,
+          'sin-bandas': 'No quedan bandas libres en la EQ de esta salida para más cortes.', limite: 'Un acople siguió con el corte más hondo permitido (Prof. máx. en Acoples).',
+          cancelado: 'Lo paraste antes de terminar.', terminado: '', parado: 'Se apagó el detector.',
+        };
+        body.append(titulo(R.motivo === 'cancelado' || R.motivo === 'parado' ? 'Ring-out detenido' : R.ganado > 0 ? 'Listo: la salida aguanta más volumen' : nm ? 'Listo: acople cortado' : 'Listo: no hay acoples que cortar', nombreSal(R)));
+        const g = el('div', 'rores'), dato = (v, t, c = '') => { const d = el('div', c); d.append(el('b', '', v), el('span', '', t)); g.append(d); };
+        if (R.ganado > 0) dato(sdb(R.ganado), 'de volumen ganado antes de acoplar' + (R.exacto ? '' : ' (como mínimo)'), 'ok');
+        else if (R.acoples.length) dato(sdb(R.margen), 'entre tu nivel de antes y el acople');
+        else dato(sdb(R.margen), 'de margen sin acoplar', 'ok');
+        dato(String(nm), nm === 1 ? 'acople cortado' : 'acoples cortados');
+        dato(sdb(R.final), 'nivel en que queda el fader');
+        body.append(g);
+        if (R.acoples.length) {
+          const ac = el('div', 'roac');
+          for (const a of R.acoples) ac.append(el('b', '', `${hzf(a.f)}${a.g != null && a.estado !== 'sin-bandas' ? ` → ${sdb(a.g)}` : ' sin cortar'}`));
+          body.append(ac);
+        }
+        if (MOT[R.motivo]) body.append(el('p', 'note', MOT[R.motivo]));
+        if (R.acoples.length) body.append(el('p', 'note' + (R.margen < R.colchon ? ' warn' : ''), R.margen < R.colchon
+          ? `Tu nivel de antes (${sdb(R.antes)}) queda solo ${R.margen.toFixed(1)} dB por debajo del acople. Lo prudente son ${R.colchon} dB, por eso el fader queda más bajo.`
+          : `Tu nivel de antes (${sdb(R.antes)}) queda ${R.margen.toFixed(1)} dB por debajo ${R.exacto ? 'del acople' : 'de lo probado'}: hay margen.`));
+        const niv = el('div', 'row');
+        if (R.final !== R.antes) niv.append(bot(`Volver a mi nivel (${sdb(R.antes)})`, '', () => post({ accion: 'ringout-nivel', db: R.antes })));
+        if (R.acoples.length && R.seguro !== R.final && R.seguro < R.limite) niv.append(bot(`Dejar en ${sdb(R.seguro)}, el máximo prudente`, '', () => post({ accion: 'ringout-nivel', db: R.seguro })));
+        if (nm) niv.append(bot('Quitar estos cortes', '', async () => {
+          if (await preguntar({ titulo: '¿Quitar los cortes de esta salida?', si: 'Quitar', peligro: true, texto: 'La EQ vuelve a quedar sin las muescas del detector. Tu propia EQ no cambia.' })) { await post({ accion: 'limpiar', salida: R.salida }); await post({ accion: 'ringout-cerrar' }); roW.paso = 1; }
+        }));
+        if (niv.children.length) body.append(niv);
+        body.append(el('p', 'note', 'Compruébalo con la voz real: que alguien hable y cante por los micrófonos. Si mueves altavoces o micrófonos, repite el ring-out.'));
+        const seguir = (paso) => async () => { await post({ accion: 'ringout-cerrar' }); roW.paso = paso; roW.error = ''; S.acoples.ringout = null; render(); };
+        pie.append(bot('Repetir', '', seguir(1)), bot('Otra salida', '', seguir(0)), bot('Terminar', 'primary gr', async () => { await post({ accion: 'ringout-cerrar' }); dlg.close(); }));
+        return () => {};
+      },
+    ];
+    let vista = -1, pinta = null, clave = '';
+    const toca = () => (marcha() ? 2 : RO() ? 3 : Math.min(roW.paso, 1));
+    const render = () => {
+      vista = toca();
+      clave = vista === 3 ? JSON.stringify(RO()) : '';
+      body.innerHTML = ''; pie.innerHTML = '';
+      pinta = VISTAS[vista]();
+      [...pasos.children].forEach((li, i) => { li.className = i === vista ? 'act' : i < vista ? 'hecho' : ''; if (i === vista) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current'); });
+      body.scrollTop = 0;
+      pinta();
+    };
+    roPinta = (todo) => { if (todo === true || toca() !== vista || (vista === 3 && JSON.stringify(RO()) !== clave)) render(); else pinta?.(); };
+    if (!dlg.open) dlg.showModal();
+    render();
+  }
+  // Cerrar el asistente con la prueba en marcha la para: nadie se queda con el volumen subiendo sin verlo.
+  $('roDlg').addEventListener('close', () => {
+    roPinta = null;
+    const R = S.acoples.ringout;
+    if (R) (R.fase !== 'fin' ? XR.post('api/acoples', { accion: 'ringout-parar' }) : Promise.resolve()).then(() => XR.post('api/acoples', { accion: 'ringout-cerrar' }));
+  });
+  setInterval(() => { if (roPinta && $('roDlg').open) roPinta(); }, 120);
+
   // ---------------------------------------------------------------- Renombrar buses / retornos / FX
   let reabrirNombre = null; // para repintar el diálogo si cambia la estructura (nombres, colores…)
   $('nameDlg').addEventListener('close', () => (reabrirNombre = null));
-  function openRename(base, fallback) {
+  function openRename(base, fallback, conMain = /^\/rtn\//.test(base)) {
     const dlg = $('nameDlg');
     reabrirNombre = null;
     dlg.innerHTML = '';
@@ -1811,7 +2082,7 @@
     f.method = 'dialog';
     const inp = nameInput(base, fallback);
     const ok = el('button', 'primary', 'Listo');
-    f.append(el('h2', '', 'Nombre y color'), inp, colorPicker(base), rowOf(ok));
+    f.append(el('h2', '', conMain ? 'Nombre, color y salida' : 'Nombre y color'), inp, colorPicker(base), ...(conMain ? [botonMain(base)] : []), rowOf(ok));
     f.lastChild.classList.add('end');
     dlg.append(f);
     dlg.showModal();
@@ -2048,7 +2319,7 @@
         const del = el('button', '', '🗑');
         del.type = 'button'; del.title = 'Borrar';
         del.onclick = async () => {
-          if (!confirm(`¿Borrar la escena "${e.nombre}"? No se puede deshacer.`)) return;
+          if (!await preguntar({ titulo: `¿Borrar la escena «${e.nombre}»?`, si: 'Borrar', peligro: true, texto: 'No se puede deshacer.' })) return;
           if (await respuesta(await XR.post('api/escenas', { accion: 'borrar', id: e.id }))) { msg = { t: 'Escena borrada.', k: '' }; draw(); }
         };
         acts.append(load, dl, del);
@@ -2119,6 +2390,7 @@
     mensaje: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
     movil: '<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/>',
     deshacer: '<path d="M1 4v6h6"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>',
+    ringout: '<path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m23 9-6 6M17 9l6 6"/>',
     ganancia: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
     salidas: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
     efectos: '<path d="M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>',
@@ -2138,6 +2410,7 @@
     ]],
     ['Sonido', [
       ['ganancia', 'Asistente de ganancia', 'Ajustar las entradas mientras tocan', () => openGanancia()],
+      ['ringout', 'Ring-out', 'Quitar los acoples de cada salida, paso a paso', () => openRingout(), () => (S.acoples.ringout && S.acoples.ringout.fase !== 'fin' ? 'en marcha' : null)],
       ['salidas', 'Salidas', 'EQ y compresor del Main y las mezclas', () => openSalida('/lr')],
       ['efectos', 'Efectos', 'FX 1–4: tipo y ajustes', () => openFx(1)],
     ]],
@@ -2253,9 +2526,9 @@
   };
   // Envía al cambiar; si `confirmar` dice que no, vuelve al valor de la consola.
   const alCambiar = (sel, addr, confirmar) => {
-    sel.onchange = () => {
+    sel.onchange = async () => {
       const v = Number(sel.value);
-      if (confirmar && !confirmar(v)) { sel.value = S.state[addr] ?? ''; sel.blur(); return; }
+      if (confirmar && !await confirmar(v)) { sel.value = S.state[addr] ?? ''; sel.blur(); return; }
       XR.send(addr, v);
       sel.blur();
     };
@@ -2316,7 +2589,7 @@
         const b = barra();
         const quien = () => nombreCanal(c);
         // Cambiar de dónde toma un canal que suena lo deja de oír al momento: se pregunta antes.
-        const pregunta = (que) => !conSenal(c - 1) || confirm(`${quien()} tiene señal ahora. ¿${que}? Dejará de sonar lo que entra ahora por este canal.`);
+        const pregunta = (que) => !conSenal(c - 1) || preguntar({ titulo: `¿${que}?`, si: 'Cambiar', texto: `${quien()} tiene señal ahora. Dejará de sonar lo que entra por este canal.` });
         alCambiar(ins, RT.canal.insrc(c), (v) => pregunta(`Cambiar su entrada a «${UNX.ENTRADAS[v]?.txt}»`));
         alCambiar(usa, RT.canal.rtnsw(c), (v) => pregunta(v ? 'Pasar a tomar el retorno USB (lo que manda el ordenador)' : 'Volver a su entrada'));
         alCambiar(rtn, RT.canal.rtnsrc(c), () => S.state[RT.canal.rtnsw(c)] !== 1 || pregunta('Cambiar el retorno USB'));
@@ -2330,7 +2603,7 @@
       llenar(auxUsa, [{ v: 0, txt: 'Entrada Aux' }, { v: 1, txt: 'Retorno USB' }]);
       llenar(auxRtn, UNX.PARES_USB.map((t, i) => ({ v: i, txt: t })));
       auxUsa.title = 'El canal Aux toma la entrada Aux (17/18) o un par de retornos USB'; auxRtn.title = 'Par de retornos USB del canal Aux';
-      alCambiar(auxUsa, RT.aux_rtn.rtnsw, (v) => !(conSenal(16) || conSenal(17)) || confirm(`El canal Aux tiene señal ahora. ¿${v ? 'Pasar a tomar un retorno USB' : 'Volver a la entrada Aux'}?`));
+      alCambiar(auxUsa, RT.aux_rtn.rtnsw, (v) => !(conSenal(16) || conSenal(17)) || preguntar({ titulo: v ? '¿Pasar a tomar un retorno USB?' : '¿Volver a la entrada Aux?', si: 'Cambiar', texto: 'El canal Aux tiene señal ahora. Dejará de sonar lo que entra por este canal.' }));
       alCambiar(auxRtn, RT.aux_rtn.rtnsrc);
       faux.append(el('b', 'unnom', 'Aux · ' + (S.state['/rtn/aux/config/name'] || 'L/R')), el('span', 'note', 'Línea 17/18'), auxUsa, auxRtn, bAux.bar);
       lista.append(faux);
@@ -2368,8 +2641,8 @@
     },
     ultranet() {
       const t = tablaSalidas({ n: UNX.SALIDAS, etiqueta: (k) => `la salida Ultranet ${k}`, dir: UNX.dir, fuentes: UNX.FUENTES, medidor: UNX.MEDIDOR_SALIDA, que: 'el ruteo Ultranet' });
-      const preajuste = botonRt('Preajuste in-ears', 'Mezclas 1–6 en las salidas 1–6 y Main L/R en 7–8, después del fader', () => {
-        if (!confirm('¿Poner Mezcla 1–6 en las salidas 1–6 y Main L/R en las salidas 7–8? Las salidas 9–16 no cambian.')) return;
+      const preajuste = botonRt('Preajuste in-ears', 'Mezclas 1–6 en las salidas 1–6 y Main L/R en 7–8, después del fader', async () => {
+        if (!await preguntar({ titulo: '¿Aplicar el preajuste de in-ears?', si: 'Aplicar', texto: 'Mezcla 1–6 en las salidas 1–6 y Main L/R en las salidas 7–8. Las salidas 9–16 no cambian.' })) return;
         for (const p of UNX.PREAJUSTE_INEARS) { XR.send(UNX.dir(p.salida, 'src'), p.src); XR.send(UNX.dir(p.salida, 'pos'), p.pos); }
       });
       t.nodos = [el('p', 'note', 'Qué sale por cada una de las 16 salidas Ultranet de la consola: las 16 salidas XLR de una Midas DN4816-O o los canales de un mezclador personal P16. Las mezclas de los músicos siguen siendo Mezcla 1–6: aquí solo eliges por dónde salen.'),
@@ -2381,8 +2654,8 @@
     },
     aux() {
       const t = tablaSalidas({ n: RT.aux.n, etiqueta: (k) => `la salida Aux ${k}`, dir: RT.aux.dir, fuentes: UNX.FUENTES, medidor: RT.aux.medidor, que: 'las salidas Aux' });
-      const fabrica = botonRt('Mezclas 1–6 (de fábrica)', 'Mezcla 1–6 en las salidas Aux 1–6, después del fader', () => {
-        if (!confirm('¿Volver a poner Mezcla 1–6 en las salidas Aux 1–6 (después del fader de cada mezcla)?')) return;
+      const fabrica = botonRt('Mezclas 1–6 (de fábrica)', 'Mezcla 1–6 en las salidas Aux 1–6, después del fader', async () => {
+        if (!await preguntar({ titulo: '¿Volver a las mezclas de fábrica?', si: 'Aplicar', texto: 'Mezcla 1–6 en las salidas Aux 1–6, después del fader de cada mezcla.' })) return;
         for (let k = 1; k <= 6; k++) { XR.send(RT.aux.dir(k, 'src'), 25 + k); XR.send(RT.aux.dir(k, 'pos'), UNX.POST); }
       });
       t.nodos = [el('p', 'note', 'Qué sale por las 6 salidas XLR «Aux Out» de la parte de atrás. De fábrica, cada una saca su Mezcla (monitores de los músicos): si un músico no se oye, comprueba aquí que su salida tiene su mezcla.'),
@@ -2399,7 +2672,7 @@
       for (const r of filas) {
         llenar(r.sel, ops);
         r.sel.title = 'Fuente de ' + r.nom;
-        alCambiar(r.sel, RT.main.dir(r.k), r.k === 1 ? (v) => v === 0 || confirm(`¿Sacar «${UNX.MAIN_FUENTES[v]}» por el Main en vez de la mezcla principal? La sala dejará de oír la mezcla del Main.`) : null);
+        alCambiar(r.sel, RT.main.dir(r.k), r.k === 1 ? (v) => v === 0 || preguntar({ titulo: `¿Sacar «${UNX.MAIN_FUENTES[v]}» por el Main?`, si: 'Cambiar', peligro: true, texto: 'La sala dejará de oír la mezcla principal.' }) : null);
         const fila = el('div', 'unfila mainr');
         fila.append(el('b', 'unnom', r.nom), r.sel, r.bar, r.txt);
         lista.append(fila);
@@ -2908,6 +3181,9 @@
     if ((m = addr.match(/^(\/.+?)\/mix\/on$/))) return [`${nombreDe(m[1])}: mute`, (v) => (v === 0 ? 'MUTE' : 'sonando')];
     if ((m = addr.match(/^(\/.+?)\/mix\/pan$/))) return [`${nombreDe(m[1])}: panorama`, (v) => (Math.abs(v - 0.5) < 0.01 ? 'C' : (v < 0.5 ? 'L' : 'R') + Math.round(Math.abs(v - 0.5) * 200))];
     if ((m = addr.match(/^(\/.+?)\/mix\/lr$/))) return [`${nombreDe(m[1])}: envío a Main LR`, onoff];
+    if ((m = addr.match(/^\/config\/chlink\/(\d+)-(\d+)$/))) return [`Canales ${m[1]} y ${m[2]}: enlace estéreo`, onoff];
+    if ((m = addr.match(/^(\/.+?)\/preamp\/rtntrim$/))) return [`${nombreDe(m[1])}: ajuste de USB`, (v) => dbf(v * 36 - 18)];
+    if ((m = addr.match(/^(\/.+?)\/preamp\/rtnsw$/))) return [`${nombreDe(m[1])}: retorno USB`, onoff];
     if ((m = addr.match(/^(\/.+?)\/config\/name$/))) return [`${nombreDe(m[1])}: nombre`, (v) => `«${v}»`];
     if ((m = addr.match(/^(\/.+?)\/config\/color$/))) return [`${nombreDe(m[1])}: color`, (v) => String(v)];
     if ((m = addr.match(/^\/headamp\/(\d\d)\/gain$/))) return [`${nombreDe('/ch/' + m[1])}: ganancia`, (v) => dbf(gainDb(v))];

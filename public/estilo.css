@@ -286,4 +286,15 @@ button.pri { background: var(--acc); color: var(--acc-ink); } button.pri:disable
 .gpie { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; } .gpie button { min-height: 44px; padding: 0 14px; border-radius: 12px; } .gpie button:last-child { margin-left: auto; }
 .pick button.idioma::before { display: none; }
 .pick button.idioma { min-height: 0; padding: 10px 16px; justify-self: center; grid-column: 1 / -1; background: none; border: 0; box-shadow: none; color: var(--muted); font-size: 15px; font-weight: 500; }
-.ro[hidden] { display: none; }
+
+/* ---------- Preguntas de la app (dialogo.js) */
+dialog.pregunta { max-width: min(440px, 92vw); }
+dialog.pregunta p { margin: 0; font-size: 15px; line-height: 1.5; color: var(--muted); }
+dialog.pregunta form > p:first-child { color: var(--text); font-size: 16px; }
+dialog.pregunta .row { margin-top: 6px; }
+button.peligro { background: var(--mute); color: #fff; font-weight: 700; }
+
+/* ---------- Canal que no sale por el Main L/R */
+.lrtag { display: none; width: 100%; padding: 4px 2px; border-radius: 7px; font-size: 10px; font-weight: 800; letter-spacing: .02em; line-height: 1.1; background: color-mix(in srgb, var(--solo) 20%, transparent); color: var(--solo); border: 1px solid color-mix(in srgb, var(--solo) 60%, transparent); }
+.strip.sinlr .lrtag { display: block; }
+.strip.sinlr .fz { opacity: .55; }

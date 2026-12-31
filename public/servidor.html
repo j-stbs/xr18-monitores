@@ -54,7 +54,7 @@
 <header>
   <span class="dot" id="dotSrv"></span>
   <h1>Monitores XR18 · Servidor<small id="sub">Conectando…</small></h1>
-  <button id="btnTec" onclick="location.href='tecnico'">Vista del técnico</button>
+  <button id="btnTec" title="Se abre en otra ventana; esta sigue abierta">Vista del técnico ↗</button>
 </header>
 <form id="pinForm" class="card" hidden>
   <h2>PIN del técnico</h2>
@@ -116,6 +116,7 @@
 </main>
 <script src="idioma.js"></script>
 <script src="qr.js"></script>
+<script src="dialogo.js"></script>
 <script src="aviso-version.js"></script>
 <script>
 (() => {
@@ -229,12 +230,19 @@
   $('qrT').onclick = () => { qrPara = 't'; $('qrT').classList.add('on'); $('qrM').classList.remove('on'); ultimo && pintar(ultimo); };
   $('btnBuscar').onclick = async () => {
     const r = await fetch('api/actualizacion', { method: 'POST', headers: cabeceras(), body: JSON.stringify({ accion: 'buscar' }) }).catch(() => null);
-    if (r && !r.ok) alert((await r.json().catch(() => ({}))).error || 'No se pudo buscar.');
+    if (r && !r.ok) XRDialogo.avisar((await r.json().catch(() => ({}))).error || 'No se pudo buscar.');
     cargar();
+  };
+  // El técnico se abre en su propia ventana; si ya está abierta, se trae al frente sin recargarla.
+  let ventanaTec = null;
+  $('btnTec').onclick = () => {
+    if (ventanaTec && !ventanaTec.closed) { ventanaTec.focus(); return; }
+    ventanaTec = window.open('tecnico', 'xr-tecnico');
+    if (!ventanaTec) XRDialogo.avisar({ titulo: 'El navegador bloqueó la ventana', texto: 'Permite las ventanas emergentes de esta página, o abre la dirección de arriba con /tecnico al final.' });
   };
   $('btnVerAct').onclick = () => ultimo && XRAviso.actualizar(ultimo.actualizacion, true);
   $('btnReiniciar').onclick = async () => {
-    if (!confirm('¿Reiniciar el servidor?\n\nTodas las pantallas se reconectan solas en unos segundos. La consola sigue sonando.')) return;
+    if (!await XRDialogo.preguntar({ titulo: '¿Reiniciar el servidor?', si: 'Reiniciar', texto: 'Todas las pantallas se reconectan solas en unos segundos. La consola sigue sonando.' })) return;
     await fetch('api/servidor/reiniciar', { method: 'POST', headers: cabeceras(), body: '{}' }).catch(() => null);
     $('sub').textContent = 'Reiniciando…';
   };

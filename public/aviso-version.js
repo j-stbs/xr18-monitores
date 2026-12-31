@@ -24,7 +24,7 @@ window.XRAviso = (function () {
   }
 
   async function pedir(accion) {
-    if (accion === 'aplicar' && !confirm(`¿Instalar la versión ${est.nueva.version}?\n\nEl servidor se reiniciará unos segundos y todas las pantallas se recargarán solas.\nLa consola sigue sonando con la mezcla actual.`)) return;
+    if (accion === 'aplicar' && !await XRDialogo.preguntar({ titulo: `¿Instalar la versión ${est.nueva.version}?`, si: 'Instalar', texto: `El servidor se reiniciará unos segundos y todas las pantallas se recargarán solas.\nLa consola sigue sonando con la mezcla actual.` })) return;
     error = '';
     const r = await opts.peticion?.(accion).catch(() => null);
     if (!r) error = 'No se pudo contactar con el servidor.';

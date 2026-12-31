@@ -169,6 +169,7 @@ const TECNICO = [
   /^\/ch\/(0[1-9]|1[0-6])\/grp\/(dca|mute)$/,       // asignación a DCA / grupos de mute (máscara de bits)
   /^\/dca\/[1-4]\/(on|fader|config\/(name|color))$/,
   /^\/config\/mute\/[1-4]$/,
+  /^\/config\/chlink\/(1-2|3-4|5-6|7-8|9-10|11-12|13-14|15-16)$/, // canales enlazados en estéreo
   /^\/routing\/p16\/(0[1-9]|1[0-6])\/(src|pos)$/,     // ruteo Ultranet (salidas de la DN4816-O)
   // Resto del ruteo: entrada y retorno USB de cada canal, envíos USB, salidas Aux, Main y auriculares.
   /^\/ch\/(0[1-9]|1[0-6])\/(config\/(insrc|rtnsrc)|preamp\/rtnsw)$/,
@@ -184,7 +185,7 @@ const techCanWrite = (addr) => TECNICO.some((re) => re.test(addr));
 
 // Tipo OSC de cada dirección: el que nos dio la consola o, si no, por patrón.
 const types = {};
-const INT_RE = /\/(on|color|mode|type|ratio|phantom|invert|hpon|lr|auto|src|pos|det|env|keysrc|sel|insrc|rtnsrc|rtnsw|\d\d)$|^\/config\/buslink\/|\/grp\/(dca|mute)$|^\/config\/mute\/\d$/;
+const INT_RE = /\/(on|color|mode|type|ratio|phantom|invert|hpon|lr|auto|src|pos|det|env|keysrc|sel|insrc|rtnsrc|rtnsw|\d\d)$|^\/config\/(bus|ch)link\/|\/grp\/(dca|mute)$|^\/config\/mute\/\d$/;
 const FX_PAR = /^\/fx\/([1-4])\/par\/(\d\d)$/;
 const fxTipo = {}; // efecto -> tipo cargado (lo actualiza setState)
 function typeOf(addr) {
@@ -217,7 +218,7 @@ function allQueryAddresses() {
   for (let c = 1; c <= 16; c++) {
     const b = '/ch/' + pad2(c);
     list.push(`/headamp/${pad2(c)}/gain`, `/headamp/${pad2(c)}/phantom`,
-      b + '/preamp/invert', b + '/preamp/hpon', b + '/preamp/hpf',
+      b + '/preamp/invert', b + '/preamp/hpon', b + '/preamp/hpf', b + '/preamp/rtntrim',
       ...['on', 'mode', 'thr', 'range', 'attack', 'hold', 'release'].map((k) => b + '/gate/' + k),
       ...['on', 'thr', 'ratio', 'knee', 'mgain', 'attack', 'release', 'mix', 'auto'].map((k) => b + '/dyn/' + k),
       b + '/eq/on', ...[1, 2, 3, 4].flatMap((n) => ['type', 'f', 'g', 'q'].map((k) => `${b}/eq/${n}/${k}`)),
@@ -235,6 +236,9 @@ function allQueryAddresses() {
   }
   // Efectos: tipo y los 64 parámetros de cada uno (cada efecto usa los primeros).
   for (const f of FXS) list.push(`/fx/${f}/type`, ...Array.from({ length: FX.PARAMS }, (_, i) => `/fx/${f}/par/${pad2(i + 1)}`));
+  // Canales enlazados en estéreo y salida al Main de Aux y los retornos de FX
+  for (let c = 1; c <= 15; c += 2) list.push(`/config/chlink/${c}-${c + 1}`);
+  for (const r of ['aux', 1, 2, 3, 4]) list.push(`/rtn/${r}/mix/lr`);
   // DCA y grupos de mute de la consola
   for (const d of [1, 2, 3, 4]) list.push(`/dca/${d}/on`, `/dca/${d}/fader`, `/dca/${d}/config/name`, `/dca/${d}/config/color`, `/config/mute/${d}`);
   for (let c = 1; c <= 16; c++) list.push(`/ch/${pad2(c)}/grp/dca`, `/ch/${pad2(c)}/grp/mute`);
@@ -354,12 +358,16 @@ let rtaCanal = 0;
 let ultranetUntil = 0, ultranet = [], ultranetDirty = false;
 // Medidores de los efectos (/meters/3: por FX, 2 de entrada, 10 internos y 2 de salida), solo con el editor de efectos abierto.
 let fxMetUntil = 0, fxMet = [], fxMetDirty = false;
+// Reducción de ganancia (/meters/6: gate de los 16 canales, compresor de los 16, de los 6 buses y del Main LR), solo con
+// el editor de canal abierto. En dB positivos: 0 = no reduce nada.
+let grUntil = 0, gr = [], grDirty = false;
 
 function subscribeMeters() {
   sendNow('/meters', [{ type: 's', value: '/meters/1' }]);
   if (Date.now() < rtaUntil) sendNow('/meters', [{ type: 's', value: '/meters/4' }]);
   if (Date.now() < ultranetUntil) sendNow('/meters', [{ type: 's', value: '/meters/5' }]);
   if (Date.now() < fxMetUntil) sendNow('/meters', [{ type: 's', value: '/meters/3' }]);
+  if (Date.now() < grUntil) sendNow('/meters', [{ type: 's', value: '/meters/6' }]);
 }
 
 udp.on('message', (buf, rinfo) => {
@@ -400,6 +408,7 @@ udp.on('message', (buf, rinfo) => {
     return;
   }
   if (msg.address === '/meters/3' && msg.args[0]?.type === 'b') { fxMet = parseMeterBlob(msg.args[0].value); fxMetDirty = true; return; }
+  if (msg.address === '/meters/6' && msg.args[0]?.type === 'b') { gr = parseMeterBlob(msg.args[0].value).map((v) => (v <= -100 ? 0 : Math.abs(v))); grDirty = true; return; }
   if (msg.address === '/meters/4' && msg.args[0]?.type === 'b') {
     rta = parseMeterBlob(msg.args[0].value); rtaDirty = true;
     if (!usbStop && rta.length) { feed(A.toGrid(rta), 'rta'); detectar(rta, null); }
@@ -473,6 +482,7 @@ function setState(address, value) {
   if (address.endsWith('/mix/fader')) fbdFader(address, value);
   state[address] = value;
   pending[address] = value;
+  if (/^\/(lr|bus\/\d)\/(eq\/|mix\/on$|config\/name$)|^\/config\/buslink\//.test(address)) avisarSalidas();
   if (!flushTimer) flushTimer = setTimeout(flush, 40);
 }
 
@@ -487,6 +497,11 @@ function fxCambiado(n) {
     for (let p = 1; p <= FX.PARAMS; p++) enqueue(`/fx/${n}/par/${pad2(p)}`);
   }, 500);
 }
+
+// El detector solo cuenta su estado cada segundo cuando está encendido: si está apagado y cambia la EQ, el mute o el
+// nombre de una salida, se avisa igual (lo usan la página de Acoples y el asistente de ring-out).
+let salidasTimer = null;
+function avisarSalidas() { salidasTimer ||= setTimeout(() => { salidasTimer = null; avisarFbd(); }, 250); }
 
 function flush() {
   flushTimer = null;
@@ -510,6 +525,7 @@ setInterval(() => {
   if (meterDirty && clients.size) { meterDirty = false; broadcast('meters', meters.map((v) => Math.round(v * 2) / 2)); }
   if (rtaDirty && Date.now() < rtaUntil) { rtaDirty = false; broadcast('rta', rta.map((v) => Math.round(v)), true); }
   if (ultranetDirty && Date.now() < ultranetUntil) { ultranetDirty = false; broadcast('ultranet', ultranet.map((v) => Math.round(v * 2) / 2), true); }
+  if (grDirty && Date.now() < grUntil) { grDirty = false; broadcast('reduccion', Array.from(gr, (v) => Math.round(v * 2) / 2), true); }
   if (fxMetDirty && Date.now() < fxMetUntil) { fxMetDirty = false; broadcast('fxmeters', fxMet.map((v) => Math.round(v * 2) / 2), true); }
 }, 80);
 
@@ -759,6 +775,8 @@ function estadoFbd() {
       }),
       eqOn: !!state[o.bases[0] + '/eq/on'],
       geq: (state[o.bases[0] + '/eq/mode'] ?? 0) !== 0,
+      silenciada: state[o.fader.replace(/fader$/, 'on')] === 0,
+      hecho: roHechos[o.id] || null, // último ring-out de esta salida desde que arrancó el servidor
     })),
     lista: fbd.lista.slice(-20),
     ringout: roEstado(),
@@ -865,6 +883,7 @@ const faderDb = (f) => (f <= 0 ? -90 : f >= 0.5 ? f * 40 - 30 : f >= 0.25 ? f * 
 const dbFader = (d) => (d >= 10 ? 1 : d >= -10 ? (d + 30) / 40 : d >= -30 ? (d + 50) / 80 : d >= -60 ? (d + 70) / 160 : d > -90 ? (d + 90) / 480 : 0);
 const r1 = (v) => Math.round(v * 10) / 10;
 let ro = null;
+const roHechos = {};
 
 function roEstado() {
   if (!ro) return null;
@@ -942,6 +961,7 @@ function roFin(motivo) {
   const final = ro.acoples.length ? Math.min(base, ro.seguro) : base;
   roEscribir(final);
   ro.final = r1(final);
+  if (motivo !== 'cancelado' && motivo !== 'parado') roHechos[ro.salida] = { t: Date.now(), acoples: ro.acoples.length, ganado: ro.ganado, final: ro.final };
   delete fbd.det[ro.salida]; // vuelve a la sensibilidad elegida en el panel
   if (ro.encendio && fbd.activo) { ro.encendio = false; pararFbd(); }
   registrarEvento(`Ring-out en ${ro.nombre}: ${ro.acoples.length} acople(s)${ro.ganado != null ? `, +${ro.ganado} dB ganados` : ''}; fader a ${ro.final} dB`);
@@ -1198,16 +1218,17 @@ const PARTES = {
   nombres: 'Nombres y colores',
   main: 'Main LR: faders, mutes, panorama y envíos a FX',
   monitores: 'Mezclas de monitores (envíos y masters de buses)',
-  procesado: 'Procesado de canales (HPF, gate, compresor, EQ)',
+  procesado: 'Procesado de canales (HPF, gate, compresor, EQ, enlace estéreo)',
   salidas: 'Procesado de las salidas (Main y buses: EQ, GEQ, compresor e inserción; incluye muescas)',
   efectos: 'Efectos (tipo y ajustes de FX 1-4)',
-  entrada: 'Ganancia y 48V',
+  entrada: 'Ganancia, 48V y ajuste de USB',
   ruteo: 'Ruteo (entradas, USB, Ultranet, salidas Aux, Main y auriculares)',
   app: 'Grupos, EQ 1 / EQ 2 y qué ve cada músico (de la app)',
 };
 function parteDe(a) {
   if (/\/config\/(name|color)$/.test(a)) return 'nombres';
-  if (a.startsWith('/headamp/')) return 'entrada';
+  if (a.startsWith('/headamp/') || a.endsWith('/preamp/rtntrim')) return 'entrada';
+  if (a.startsWith('/config/chlink/')) return 'procesado';
   if (a.startsWith('/routing/') || /\/(config\/(insrc|rtnsrc)|preamp\/rtnsw)$/.test(a)) return 'ruteo';
   if (/^\/ch\/\d\d\/(preamp|gate|dyn|eq|insert)\//.test(a)) return 'procesado';
   if (/^\/(lr|bus\/\d)\/(eq|geq|dyn|insert)\//.test(a)) return 'salidas';
@@ -1368,6 +1389,23 @@ function cargarEscena(e, partes) {
 }
 
 const PUBLIC = path.join(__dirname, 'public');
+// Canales enlazados en estéreo: lo que se cambia en uno, la consola lo pone también en el otro. Se relee la pareja
+// (al dejar de mover el control) por si la consola no avisa de esos cambios a quien los provocó.
+const relecturas = new Map();
+function releerPareja(addr) {
+  const dentroDe = (ms, clave, fn) => { clearTimeout(relecturas.get(clave)); relecturas.set(clave, setTimeout(() => { relecturas.delete(clave); if (connected) fn(); }, ms)); };
+  const en = /^\/config\/chlink\/(\d+)-(\d+)$/.exec(addr);
+  if (en) {
+    const de = [`/ch/${pad2(en[1])}/`, `/ch/${pad2(en[2])}/`];
+    dentroDe(600, addr, () => allQueryAddresses().filter((a) => de.some((d) => a.startsWith(d))).forEach(enqueue));
+    return;
+  }
+  const m = /^\/ch\/(\d\d)\/(.+)$/.exec(addr);
+  if (!m || m[2].startsWith('config/')) return;
+  const c = Number(m[1]), par = c % 2 ? c + 1 : c - 1;
+  if (state[`/config/chlink/${Math.min(c, par)}-${Math.max(c, par)}`] !== 1) return;
+  dentroDe(300, addr, () => enqueue(`/ch/${pad2(par)}/${m[2]}`));
+}
 // ---------------------------------------------------------------- Grabar por USB
 async function ruteoUsb(accion, modo) {
   if (!connected) return { estado: 409, error: 'La consola no está conectada.' };
@@ -1529,7 +1567,7 @@ function atender(req, res) {
       if (ok && comoMusico && !req.headers['x-pin'] && antes !== state[b.addr]) apilar(mix, b.addr, antes);
       // Sin dispositivo identificado (p. ej. la pestaña se reconectó): si trae PIN, es el técnico.
       const c = clientePorCid(req.headers['x-cid']) || (pinOk(req) ? { cid: 'pin', tecnico: true, equipo: equipoDe(req.headers['user-agent']), ip: '' } : null);
-      if (ok) registrar(c, b.addr, antes, state[b.addr]);
+      if (ok) { registrar(c, b.addr, antes, state[b.addr]); releerPareja(b.addr); }
       res.writeHead(ok ? 204 : 400).end();
     });
     return;
@@ -1578,6 +1616,16 @@ function atender(req, res) {
     if (!pinOk(req)) { res.writeHead(403).end(); return; }
     const apagado = Date.now() >= fxMetUntil;
     fxMetUntil = Date.now() + 6000;
+    if (apagado) subscribeMeters();
+    res.writeHead(204).end();
+    return;
+  }
+
+  // Editor de canal abierto: pide la reducción de ganancia de gates y compresores unos segundos (el editor lo renueva).
+  if (url.pathname === '/api/reduccion' && req.method === 'POST') {
+    if (!pinOk(req)) { res.writeHead(403).end(); return; }
+    const apagado = Date.now() >= grUntil;
+    grUntil = Date.now() + 6000;
     if (apagado) subscribeMeters();
     res.writeHead(204).end();
     return;
@@ -1721,6 +1769,7 @@ function atender(req, res) {
           if (!o) return bad();
           if (captura || (ro && ro.fase !== 'fin')) return bad(409);
           if ((state[o.bases[0] + '/eq/mode'] ?? 0) !== 0) return bad(422); // con EQ gráfica no puede poner muescas
+          if (state[o.fader.replace(/fader$/, 'on')] === 0) return bad(423); // silenciada: no puede acoplar
           if (ro) clearInterval(ro.timer);
           roIniciar(o.id, b.auto !== false);
           return ok();
