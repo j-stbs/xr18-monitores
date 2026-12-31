@@ -1,0 +1,36 @@
+# Pruebas automáticas con el simulador de la consola (npm test) y el paquete de Windows instalado de verdad.
+name: Pruebas
+on:
+  push:
+    paths: ['*.js', 'package.json', 'config.ejemplo.json', 'public/**', 'pruebas/**', 'windows/**', 'herramientas/*windows*', '.github/workflows/pruebas.yml']
+  workflow_dispatch:
+    inputs:
+      publicado: { description: 'Probar la descarga publicada de Windows en lugar de crearla', type: boolean, default: false }
+permissions: { contents: read }
+jobs:
+  app:
+    strategy: { fail-fast: false, matrix: { maquina: [ubuntu-latest, windows-latest, macos-latest] } }
+    runs-on: ${{ matrix.maquina }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - run: npm test
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - name: Crear el paquete
+        if: ${{ !inputs.publicado }}
+        run: node herramientas/empaquetar-windows.js
+      - name: Bajar el paquete publicado
+        if: ${{ inputs.publicado }}
+        shell: bash
+        run: mkdir -p dist && curl -fL -o dist/XR18Web-Windows.zip "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/XR18Web-Windows.zip"
+      - name: Instalar, reinstalar, tumbar y desinstalar
+        shell: pwsh
+        run: ./herramientas/probar-windows.ps1 dist/XR18Web-Windows.zip

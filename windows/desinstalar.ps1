@@ -1,9 +1,13 @@
 # Desinstalador de Monitores XR18. Quita el servicio, el cortafuegos, los accesos y la app.
 # La configuración y las escenas (C:\ProgramData\XR18Web) solo se borran si se pide.
+#   -Desatendido: sin preguntas; conserva la configuración y las escenas.
+param([switch]$Desatendido)
 $ErrorActionPreference = 'Stop'
 
 if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-  try { Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"") } catch { }
+  $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
+  if ($Desatendido) { $a += '-Desatendido' }
+  try { Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $a } catch { }
   exit
 }
 
@@ -19,7 +23,7 @@ try {
   Write-Host ''
   Write-Host '  Monitores XR18 - desinstalar' -ForegroundColor White
   Write-Host ''
-  $r = Read-Host '  ¿Quitar Monitores XR18 de este equipo? [s/N]'
+  $r = if ($Desatendido) { 's' } else { Read-Host '  ¿Quitar Monitores XR18 de este equipo? [s/N]' }
   if ($r -notmatch '^(s|si|sí|y|yes)$') { throw 'Cancelado: no se ha cambiado nada.' }
   Set-Location $env:TEMP
 
@@ -45,7 +49,7 @@ try {
   else { Write-Host '  ✓ App borrada' -ForegroundColor Green }
 
   if (Test-Path $Datos) {
-    $r = Read-Host "  ¿Borrar también la configuración, las escenas y el registro ($Datos)? [s/N]"
+    $r = if ($Desatendido) { 'n' } else { Read-Host "  ¿Borrar también la configuración, las escenas y el registro ($Datos)? [s/N]" }
     if ($r -match '^(s|si|sí|y|yes)$') { Remove-Item $Datos -Recurse -Force; Write-Host '  ✓ Datos borrados' -ForegroundColor Green }
     else { Write-Host "  Se conservan en $Datos (una reinstalación los usará)." }
   }
@@ -54,5 +58,4 @@ try {
 } catch {
   Write-Host "  $($_.Exception.Message)" -ForegroundColor Yellow
 }
-Write-Host ''
-Read-Host '  Pulsa Enter para cerrar' | Out-Null
+if (-not $Desatendido) { Write-Host ''; Read-Host '  Pulsa Enter para cerrar' | Out-Null }

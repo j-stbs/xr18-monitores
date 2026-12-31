@@ -124,6 +124,9 @@ El resto de este README es la referencia técnica.
   para ver todos los canales a la vez (tiras más estrechas, en 1–3 filas).
 - En cualquier fader **hay que arrastrar**: un toque accidental no cambia nada. La rueda del ratón y el trackpad no mueven parámetros (solo desplazan la página).
   **Doble toque** en un fader: pregunta si llevarlo a 0 dB (*Sí, a 0 dB* / *Cancelar*; se cierra sola a los 6 s).
+  El técnico lo tiene en todos los controles con 0 dB: faders, envíos, ganancia, EQ (barras y puntos de la curva), ajuste de USB,
+  compresor y perillas de los efectos. El panorama vuelve al centro. Donde el volumen puede subir de golpe, pregunta antes; en la EQ y las
+  ganancias que a 0 dB quedan neutras, no. El umbral del gate no lo tiene: a 0 dB cerraría el canal.
 - ★ fija "mis canales" en un grupo al principio. Desde el enlace: `?mix=5&fav=ch13,ch14` (ideal para un QR).
 - Grupos plegables (toca el nombre vertical del grupo; plegado se ve de otro color, con el número de canales dentro).
   Botón **Compacta** con tres vistas: normal → compacta (tiras más estrechas) → **2 filas** (todos los canales en
@@ -364,6 +367,13 @@ Los nombres de canales, mezclas, grupos y escenas no se traducen.
 - La página se publica aparte: `docs/` se copia en el repositorio público `j-stbs/xr18-monitores-manual` con `sh herramientas/publicar-manual.sh`.
   Ese repositorio solo contiene `docs/`.
 - `docs/` está marcado `export-ignore`: no viaja en los ZIP de las versiones ni en las actualizaciones.
+
+## Pruebas automáticas sin consola
+
+`npm test` (~1 min) levanta el simulador y el servidor con datos temporales y comprueba permisos, orden de los cambios con red lenta,
+reintentos, doble toque, memoria e idioma. La parte del navegador necesita Chrome y Node.js 22 o posterior; si faltan, se salta.
+GitHub las ejecuta en cada cambio en Windows, Mac y Linux, y además instala, reinstala y desinstala el paquete de Windows
+(`.github/workflows/pruebas.yml`).
 
 ## Pruebas automáticas con la consola real
 

@@ -178,12 +178,23 @@
   const ms = (v) => (v >= 100 ? Math.round(v) : v.toFixed(v < 10 ? 1 : 0)) + ' ms';
   const dbf = (v) => (v > 0 ? '+' : '') + v.toFixed(1) + ' dB';
 
-  function param(label, addr, toV, fmt, def = 0) {
+  // Dónde están los 0 dB de un control (null si no tiene). Se pregunta antes si llegar ahí puede subir el volumen de golpe;
+  // las ganancias que se quedan neutras a 0 dB (EQ, ajuste de USB, compensación) van directas.
+  function ceroDe(toV, fmt) {
+    if (!/ dB$/.test(fmt(toV(1)))) return null;
+    const a = toV(0), b = toV(1), texto = (f) => fmt(toV(f));
+    if (a === 0 && b === 1) return { f: XR.UNIDAD, pregunta: true, texto }; // ley del fader
+    if (a > 0 || b < 0) return null;
+    const f = -a / (b - a);
+    return { f, pregunta: f !== 0 && Math.abs(f - 0.5) > 0.001, texto };
+  }
+  function param(label, addr, toV, fmt, def = 0, cero = ceroDe(toV, fmt)) {
     const row = el('div', 'prm');
     const hs = el('div', 'hs'), hf = el('div', 'hf'), hc = el('div', 'hc'), out = el('output');
     hs.append(hf, hc);
     row.append(el('span', '', label), hs, out);
-    XR.bindDrag(hs, addr, { axis: 'x', def, pad: 0 });
+    XR.bindDrag(hs, addr, { axis: 'x', def, pad: 0, doble: cero && XR.alCero(hs, addr, cero) });
+    if (cero) hs.title = cero.centro ? 'Panorama (doble toque: centro)' : 'Desliza para mover · doble toque: 0 dB';
     XR.watch(addr, () => {
       const f = S.state[addr] ?? def;
       hf.style.width = f * 100 + '%';
@@ -336,24 +347,33 @@
 
   // Arrastrar los puntos de la curva de EQ: horizontal = frecuencia, vertical = ganancia.
   function bindEqCanvas(cv, b) {
-    let drag = null;
+    let drag = null, toque = { n: 0, t: 0 };
     cv.addEventListener('pointerdown', (e) => {
       const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
       let best = null, bd = 40;
       for (const p of cv._pts || []) { const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; best = p; } }
       if (!best) return;
-      drag = { p: best, id: e.pointerId };
+      drag = { p: best, id: e.pointerId, x: e.clientX, y: e.clientY, movido: false };
       cv.setPointerCapture(e.pointerId);
     });
     cv.addEventListener('pointermove', (e) => {
       if (!drag || e.pointerId !== drag.id) return;
+      if (!drag.movido && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
+      drag.movido = true;
       const r = cv.getBoundingClientRect(), x = clamp(e.clientX - r.left, 0, r.width), y = e.clientY - r.top;
       XR.send(`${b}/eq/${drag.p.n}/f`, clamp(EQ.uf(xf(x, r.width))));
       if (!drag.p.cut) XR.send(`${b}/eq/${drag.p.n}/g`, clamp((clamp(cv._yToDb(y), -15, 15) + 15) / 30));
       drawEq(cv, b);
     });
     const end = () => (drag = null);
-    cv.addEventListener('pointerup', end);
+    cv.addEventListener('pointerup', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const { p, movido } = drag, t = Date.now();
+      drag = null;
+      if (movido || p.cut) { toque = { n: 0, t: 0 }; return; }
+      if (toque.n === p.n && t - toque.t < 400) { toque = { n: 0, t: 0 }; XR.send(`${b}/eq/${p.n}/g`, 0.5); drawEq(cv, b); } // doble toque en un punto: 0 dB
+      else toque = { n: p.n, t };
+    });
     cv.addEventListener('pointercancel', end);
   }
 
@@ -571,7 +591,7 @@
     const cvG = lienzo('gate', 'Abrir el gate'), cvE = lienzo('eq', 'Abrir la EQ'), cvD = lienzo('dyn', 'Abrir el compresor');
     const grG = medidorGr(c - 1, 60), grD = medidorGr(15 + c, 18);
     const fdb = (x) => XR.fmtDb(x) + ' dB';
-    const pan = (a, t = 'Panorama') => { const p = param(t, a, (x) => x, (v) => (Math.abs(v - 0.5) < 0.01 ? 'C' : (v < 0.5 ? 'L ' : 'R ') + Math.round(Math.abs(v - 0.5) * 200)), 0.5); p.classList.add('pan0'); return p; };
+    const pan = (a, t = 'Panorama') => { const p = param(t, a, (x) => x, (v) => (Math.abs(v - 0.5) < 0.01 ? 'C' : (v < 0.5 ? 'L ' : 'R ') + Math.round(Math.abs(v - 0.5) * 200)), 0.5, { f: 0.5, centro: true }); p.classList.add('pan0'); return p; };
     const mezclas = box(), efectos = box();
     for (let n = 1; n <= 6; n++) {
       if (linked(n) && n % 2 === 0) continue;
@@ -588,7 +608,7 @@
       tarjeta('Entrada', 'in', rowOf(botonUsb(s), toggle('48V', `/headamp/${num}/phantom`, 'warn'), toggle('Ø Polaridad', b + '/preamp/invert'), botonEstereo(c)),
         box(param('Ganancia', `/headamp/${num}/gain`, lin(-12, 60), dbf), ajusteUsb(b)),
         rowOf(toggle('Inserción FX', b + '/insert/on')), choice('Efecto', b + '/insert/sel', opsInsercion())),
-      tarjeta('Gate', 'gate', cvG, rowOf(toggle('Gate', b + '/gate/on')), box(param('Umbral', b + '/gate/thr', lin(-80, 0), dbf), grG.fila)),
+      tarjeta('Gate', 'gate', cvG, rowOf(toggle('Gate', b + '/gate/on')), box(param('Umbral', b + '/gate/thr', lin(-80, 0), dbf, 0, null), grG.fila)),
       tarjeta('EQ', 'eq', cvE, rowOf(toggle('EQ', b + '/eq/on'), toggle('Paso alto', b + '/preamp/hpon')), box(param('Paso alto', b + '/preamp/hpf', HPF, hz))),
       tarjeta('Compresor', 'dyn', cvD, rowOf(toggle('Compresor', b + '/dyn/on')), box(param('Umbral', b + '/dyn/thr', lin(-60, 0), dbf), grD.fila)),
       tarjeta('Envíos a mezclas', null, mezclas),
@@ -599,7 +619,8 @@
     pedirReduccion();
   }
 
-  function openChannel(s, tab = currentTab) {
+  const openChannel = (s, tab = currentTab) => XR.ambito('ficha', () => pintarCanal(s, tab));
+  function pintarCanal(s, tab) {
     current = s; currentTab = tab;
     reabrir = () => openChannel(current, currentTab);
     const dlg = $('chDlg');
@@ -700,7 +721,8 @@
       body.firstChild.append(cv, box(
         rowOf(toggle('Gate ON', b + '/gate/on')),
         choice('Modo', b + '/gate/mode', ['Expansor 2:1', 'Expansor 3:1', 'Expansor 4:1', 'Gate', 'Ducker']),
-        param('Umbral', b + '/gate/thr', lin(-80, 0), dbf), param('Rango', b + '/gate/range', lin(3, 60), (v) => v.toFixed(1) + ' dB'),
+        param('Umbral', b + '/gate/thr', lin(-80, 0), dbf, 0, null), // sin doble toque: a 0 dB, el gate cierra el canal
+        param('Rango', b + '/gate/range', lin(3, 60), (v) => v.toFixed(1) + ' dB'),
         param('Ataque', b + '/gate/attack', lin(0, 120), ms), param('Hold', b + '/gate/hold', logm(0.02, 2000), ms),
         param('Release', b + '/gate/release', logm(5, 4000), ms), gr.fila,
       ));
@@ -789,7 +811,7 @@
         if (document.activeElement !== slotName) slotName.value = e.nombres[e.activo - 1] || '';
       };
       slots.append(seg, slotName, el('span', 'note', 'Cada EQ guarda sus bandas y el paso alto. Al cambiar, el ajuste actual queda guardado.'));
-      body.append(slots, rowOf(toggle('EQ ON', b + '/eq/on'), rtaBtn, el('span', 'note', 'Arrastra los puntos de colores sobre la curva.')), cv, resBox, bands);
+      body.append(slots, rowOf(toggle('EQ ON', b + '/eq/on'), rtaBtn, el('span', 'note', 'Arrastra los puntos de colores sobre la curva. Doble toque en un punto: 0 dB.')), cv, resBox, bands);
       bindEqCanvas(cv, b);
       redraw = () => { drawEq(cv, b); paintRes(); paintSlots(); };
       var askRta = () => { if (rtaOn && dlg.open) XR.post('api/rta', { canal: ch }); };
@@ -1054,7 +1076,8 @@
       choice('Modo', b + '/dyn/mode', ['Compresor', 'Expansor']),
       param('Umbral', b + '/dyn/thr', lin(-60, 0), dbf),
       choice('Ratio', b + '/dyn/ratio', RATIOS.map((r) => r + ':1')),
-      param('Knee', b + '/dyn/knee', lin(0, 5), (v) => String(Math.round(v))), // la XR18 solo tiene 0-5 enteros param('Ganancia', b + '/dyn/mgain', lin(0, 24), dbf),
+      param('Knee', b + '/dyn/knee', lin(0, 5), (v) => String(Math.round(v))), // la XR18 solo tiene 0-5 enteros
+      param('Ganancia', b + '/dyn/mgain', lin(0, 24), dbf),
       param('Ataque', b + '/dyn/attack', lin(0, 120), ms), param('Hold', b + '/dyn/hold', logm(0.02, 2000), ms),
       param('Release', b + '/dyn/release', logm(5, 4000), ms),
       param('Mezcla', b + '/dyn/mix', lin(0, 100), (v) => Math.round(v) + ' %'),
@@ -1076,7 +1099,7 @@
       tr.append(fill, cap);
       col.append(val, tr, el('span', '', etiquetas[i]));
       XR.bindDrag(tr, a, { axis: 'y', def: 0.5, pad: 0, doble: () => XR.send(a, 0.5) }); // doble toque: 0 dB
-      tr.title = 'Arrastra arriba o abajo · doble clic: 0 dB';
+      tr.title = 'Arrastra arriba o abajo · doble toque: 0 dB';
       XR.watch(a, () => {
         const f = S.state[a] ?? 0.5, d = f * 30 - 15;
         fill.style.bottom = Math.min(f, 0.5) * 100 + '%';
@@ -1158,7 +1181,8 @@
     return box;
   }
 
-  function openSalida(b, tab = salidaTab) {
+  const openSalida = (b, tab = salidaTab) => XR.ambito('ficha', () => pintarSalida(b, tab));
+  function pintarSalida(b, tab) {
     if (tab === 'env' && !salidaNum(b)) tab = 'eq'; // Main LR no tiene envíos (son los faders de los canales)
     current = null; fxActual = null; salidaActual = b; salidaTab = tab;
     reabrir = () => openSalida(salidaActual, salidaTab);
@@ -1251,7 +1275,7 @@
             param('Q', `${b}/eq/${k}/q`, EQ.q, (v) => v.toFixed(2), 0.5));
           bands.append(bd);
         }
-        body.append(rowOf(rtaBtn, el('span', 'note', 'Arrastra los puntos de colores sobre la curva. El analizador muestra lo que sale por esta salida.')), cv, bands,
+        body.append(rowOf(rtaBtn, el('span', 'note', 'Arrastra los puntos de colores sobre la curva (doble toque en un punto: 0 dB). El analizador muestra lo que sale por esta salida.')), cv, bands,
           el('p', 'note', 'El detector de acoples pone sus muescas en estas bandas (las marca en el título).'));
         bindEqCanvas(cv, b);
         redraw = () => drawEq(cv, b, { nb: 6 });
@@ -1265,7 +1289,7 @@
         plano.onclick = async () => { if (await preguntar({ titulo: '¿Poner las 31 bandas a 0 dB?', si: 'Poner a 0 dB' })) XREfectos.GEQ_BANDAS.forEach((f) => XR.send(`${b}/geq/${f}`, 0.5)); };
         body.append(g, rowOf(plano, el('span', 'note', modo === 2
           ? 'TrueEQ corrige la interacción entre bandas vecinas: la curva sale como la dibujas.'
-          : 'Arrastra cada barra arriba o abajo; doble clic la deja a 0 dB.')),
+          : 'Arrastra cada barra arriba o abajo; doble toque la deja a 0 dB.')),
         el('p', 'note', 'Con la EQ gráfica, el detector de acoples no puede poner muescas en esta salida (las pone en la paramétrica).'));
       }
     } else if (tab === 'dyn') {
@@ -1337,7 +1361,10 @@
     const kv = dial.querySelector('.kv'), kp = dial.querySelector('.kp');
     // Parámetros con cero en medio (dB, panorama): el arco sale del centro.
     const centro = p[5] === 'f' && p[1] < 0 && p[2] > 0 && p[3] >= 0 ? XREfectos.osc(p, 0) : 0;
-    XR.bindDrag(dial, a, { axis: 'y', def: 0.5, pad: -120 });
+    const f0 = p[5] === 'f' && p[1] <= 0 && p[2] >= 0 && p[3] >= 0 && (p[4] === 'dB' || centro) ? XREfectos.osc(p, 0) : null;
+    if (f0 !== null) dial.title = `${p[0]} (arrastra arriba o abajo; doble toque: ${p[4] === 'dB' ? '0 dB' : 'centro'})`;
+    XR.bindDrag(dial, a, { axis: 'y', def: 0.5, pad: -120,
+      doble: f0 !== null && XR.alCero(dial, a, { f: f0, pregunta: f0 > 0.6, texto: (x) => XREfectos.texto(p, x) }) });
     XR.watch(a, () => {
       const x = S.state[a];
       const v = x === undefined ? 0 : Math.max(0, Math.min(1, x));
@@ -1615,7 +1642,8 @@
     return rack;
   }
 
-  function openFx(f) {
+  const openFx = (f) => XR.ambito('ficha', () => pintarFx(f));
+  function pintarFx(f) {
     current = null; salidaActual = null; fxActual = f;
     reabrir = () => openFx(fxActual);
     const dlg = $('chDlg');
@@ -1699,6 +1727,7 @@
   $('chDlg').addEventListener('close', () => {
     current = null; salidaActual = null; fxActual = null; reabrir = null; clearInterval(fxTimer);
     redraw = null; asisPaint = null; barPaint = null; clearInterval(rtaTimer); S.rta = [];
+    XR.soltar('ficha');
   });
   setInterval(() => { if (!$('chDlg').open) return; redraw?.(); barPaint?.(); }, 100);
 
@@ -2054,7 +2083,7 @@
       vista = toca();
       clave = vista === 3 ? JSON.stringify(RO()) : '';
       body.innerHTML = ''; pie.innerHTML = '';
-      pinta = VISTAS[vista]();
+      pinta = XR.ambito('ringout', () => VISTAS[vista]());
       [...pasos.children].forEach((li, i) => { li.className = i === vista ? 'act' : i < vista ? 'hecho' : ''; if (i === vista) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current'); });
       body.scrollTop = 0;
       pinta();
@@ -2065,7 +2094,7 @@
   }
   // Cerrar el asistente con la prueba en marcha la para: nadie se queda con el volumen subiendo sin verlo.
   $('roDlg').addEventListener('close', () => {
-    roPinta = null;
+    roPinta = null; XR.soltar('ringout');
     const R = S.acoples.ringout;
     if (R) (R.fase !== 'fin' ? XR.post('api/acoples', { accion: 'ringout-parar' }) : Promise.resolve()).then(() => XR.post('api/acoples', { accion: 'ringout-cerrar' }));
   });
@@ -2073,8 +2102,9 @@
 
   // ---------------------------------------------------------------- Renombrar buses / retornos / FX
   let reabrirNombre = null; // para repintar el diálogo si cambia la estructura (nombres, colores…)
-  $('nameDlg').addEventListener('close', () => (reabrirNombre = null));
-  function openRename(base, fallback, conMain = /^\/rtn\//.test(base)) {
+  $('nameDlg').addEventListener('close', () => { reabrirNombre = null; XR.soltar('nombre'); });
+  const openRename = (base, fallback, conMain = /^\/rtn\//.test(base)) => XR.ambito('nombre', () => pintarNombre(base, fallback, conMain));
+  function pintarNombre(base, fallback, conMain) {
     const dlg = $('nameDlg');
     reabrirNombre = null;
     dlg.innerHTML = '';
@@ -2114,7 +2144,8 @@
   let copiaHecha = null; // { de, a: [canales], que } la última copia, para deshacerla desde el diálogo
   // «VOX 1», «Vox2», «Over L», «Teclado R» → «vox», «over», «teclado»: los de la misma familia se proponen marcados.
   const raiz = (n) => String(n || '').toLowerCase().replace(/(\s+[lr]|[\s._-]*\d+)+$/, '').trim();
-  function openCopiar(ch, marcados) {
+  const openCopiar = (ch, marcados) => XR.ambito('nombre', () => pintarCopiar(ch, marcados));
+  function pintarCopiar(ch, marcados) {
     const dlg = $('nameDlg');
     reabrirNombre = () => openCopiar(ch, marcados);
     dlg.innerHTML = '';
@@ -2188,7 +2219,8 @@
   }
 
   // DCA: nombre, color y qué canales controla.
-  function openDca(d) {
+  const openDca = (d) => XR.ambito('nombre', () => pintarDca(d));
+  function pintarDca(d) {
     const dlg = $('nameDlg');
     reabrirNombre = () => openDca(d);
     dlg.innerHTML = '';
@@ -2204,7 +2236,8 @@
     if (!dlg.open) dlg.showModal();
   }
   // Grupos de mute: elegir grupo, su nombre (lo guarda la app), silenciarlo y qué canales calla.
-  function openMute(g) {
+  const openMute = (g) => XR.ambito('nombre', () => pintarMute(g));
+  function pintarMute(g) {
     const dlg = $('nameDlg');
     reabrirNombre = () => openMute(g);
     dlg.innerHTML = '';

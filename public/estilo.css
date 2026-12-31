@@ -256,6 +256,7 @@ button.primary:hover { background: color-mix(in srgb, var(--acc) 85%, #fff); }
 /* Doble toque en un fader: confirmar 0 dB */
 .unidad { position: fixed; z-index: 1000; display: grid; gap: 4px; padding: 12px; border-radius: 14px; min-width: 190px;
   background: var(--panel2); border: 1px solid var(--line); box-shadow: 0 12px 32px rgba(0,0,0,.45); animation: unidad .12s ease-out; }
+.unidad[popover] { inset: auto; margin: 0; color: var(--text); }
 .unidad b { font-size: 15px; }
 .unidad small { color: var(--muted); font-variant-numeric: tabular-nums; }
 .unidad > div { display: flex; gap: 6px; margin-top: 6px; }

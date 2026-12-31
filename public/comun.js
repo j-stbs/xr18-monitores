@@ -59,27 +59,64 @@ window.XR = (() => {
   const cid = sessionStorage.getItem('xr-cid') || Math.random().toString(36).slice(2, 12);
   sessionStorage.setItem('xr-cid', cid);
   const authHeaders = () => ({ 'Content-Type': 'application/json', 'X-Cid': cid, 'X-Disp': disp, ...(pin ? { 'X-Pin': pin } : {}) });
-  function post(url, body) {
-    return fetch(url, { method: 'POST', headers: authHeaders(), body: JSON.stringify(body) })
+  function post(url, body, espera = 0) {
+    const corte = espera ? new AbortController() : null, t = corte && setTimeout(() => corte.abort(), espera);
+    return fetch(url, { method: 'POST', headers: authHeaders(), body: JSON.stringify(body), signal: corte?.signal })
       .then((r) => { if (r.status === 403) emit('denied'); return r; })
-      .catch(() => null);
+      .catch(() => null)
+      .finally(() => clearTimeout(t));
   }
 
-  // ---------- Envío (agrupado, ~25 por segundo por dirección)
-  const outbox = {};
-  let outTimer = null;
+  // ---------- Envío: en orden, y sin perder el último valor
+  // Por cada dirección hay como mucho un cambio en camino; mientras tanto se guarda solo el más reciente (~25 por segundo
+  // con buena red). Con mal WiFi, los cambios de un arrastre se adelantaban unos a otros y el fader acababa donde no era.
+  const outbox = {};            // dirección -> valor por enviar
+  const enVuelo = new Set();    // direcciones con un cambio en camino
+  const fallo = {};             // dirección -> { desde, otra }: primer fallo y cuándo volver a intentarlo
+  const asientos = {};
+  let srv = {};                 // último valor que ha dicho el servidor de cada dirección
+  let outTimer = null, orden = 0;
+  const RENDIRSE_MS = 6000;     // pasado este tiempo no se aplica: un fader que salta tarde es peor que uno que no se movió
+  const programar = (ms) => { outTimer ||= setTimeout(flushOut, ms); };
   function send(addr, value) {
     S.state[addr] = value;
     outbox[addr] = value;
-    if (!outTimer) outTimer = setTimeout(flushOut, 40);
+    programar(40);
     refresh(addr);
   }
   function flushOut() {
     outTimer = null;
-    for (const [addr, value] of Object.entries(outbox)) {
-      delete outbox[addr];
-      post('api/set', { addr, value });
+    const t = Date.now();
+    let falta = false;
+    for (const addr of Object.keys(outbox)) {
+      if (enVuelo.has(addr)) continue; // sale en cuanto vuelva el anterior
+      if (fallo[addr]?.otra > t) { falta = true; continue; }
+      enviar(addr);
     }
+    if (falta) programar(100);
+  }
+  async function enviar(addr) {
+    const value = outbox[addr];
+    delete outbox[addr];
+    enVuelo.add(addr);
+    orden = Math.max(orden + 1, Date.now()); // el servidor descarta un cambio que llegue después de otro más nuevo
+    const r = await post('api/set', { addr, value, n: orden }, 2500);
+    enVuelo.delete(addr);
+    if (!r || r.status >= 500) {
+      const t = Date.now(), f = (fallo[addr] ||= { desde: t });
+      if (t - f.desde < RENDIRSE_MS) { f.otra = t + 300; if (!(addr in outbox)) outbox[addr] = value; } else { delete fallo[addr]; delete outbox[addr]; }
+    } else delete fallo[addr];
+    if (addr in outbox) programar(40); else asentar(addr);
+  }
+  // Al terminar, la pantalla se queda con lo que diga el servidor (otro lo cambió, no se aceptó o no llegó).
+  function asentar(addr) {
+    clearTimeout(asientos[addr]);
+    asientos[addr] = setTimeout(() => {
+      delete asientos[addr];
+      if (addr in outbox || enVuelo.has(addr) || dragging.has(addr) || !(addr in srv) || srv[addr] === S.state[addr]) return;
+      S.state[addr] = srv[addr];
+      refresh(addr);
+    }, 600);
   }
 
   // ---------- Conexión en tiempo real
@@ -104,6 +141,8 @@ window.XR = (() => {
       if (S.version && d.version && d.version !== S.version) { location.reload(); return; }
       S.version = d.version || '';
       Object.assign(S, { cfg: d.config, strips: d.strips, grupos: d.grupos, state: d.state, meterMap: d.meterMap, eqSlots: d.eqSlots || {}, acoples: d.acoples || { activo: false }, grabacion: d.grabacion || { fase: 'nada' }, muteNombres: d.muteNombres || S.muteNombres });
+      srv = { ...d.state };
+      for (const a of Object.keys(outbox)) S.state[a] = outbox[a]; // lo que aún no se ha podido enviar
       setStatus(d.connected, d.mixerName);
       emit('structure');
     });
@@ -111,8 +150,9 @@ window.XR = (() => {
       const d = JSON.parse(e.data);
       let structural = false;
       for (const [a, v] of Object.entries(d)) {
+        srv[a] = v;
         if (dragging.has(a)) continue;
-        S.state[a] = v;
+        if (!(a in outbox) && !enVuelo.has(a)) S.state[a] = v; // si hay un cambio propio en camino, manda ese
         if (/\/config\/(name|color)$|^\/config\/buslink/.test(a)) structural = true;
         refresh(a);
       }
@@ -162,9 +202,31 @@ window.XR = (() => {
   // ---------- Registro de elementos que se repintan al cambiar una dirección
   const reg = new Map();
   let meterEls = [];
-  function watch(addr, fn) { if (!reg.has(addr)) reg.set(addr, new Set()); reg.get(addr).add(fn); fn(); }
+  // Lo que se crea dentro de ambito('ficha', …) se da de baja con soltar('ficha'), al cerrar o repintar esa ventana. Si no,
+  // cada ficha abierta seguía viva, y repintándose, hasta que se redibujaba la mesa.
+  const ambitos = new Map();
+  let ambitoActual = null;
+  function watch(addr, fn) {
+    if (!reg.has(addr)) reg.set(addr, new Set());
+    reg.get(addr).add(fn);
+    if (ambitoActual) ambitos.get(ambitoActual).push([addr, fn]);
+    fn();
+  }
+  function soltar(k) {
+    for (const [a, fn] of ambitos.get(k) || []) { const c = reg.get(a); c?.delete(fn); if (c && !c.size) reg.delete(a); }
+    ambitos.delete(k);
+    meterEls = meterEls.filter((m) => m.ambito !== k);
+  }
+  function ambito(k, fn, repinta = true) {
+    if (repinta) soltar(k);
+    if (!ambitos.has(k)) ambitos.set(k, []);
+    const antes = ambitoActual;
+    ambitoActual = k;
+    try { return fn(); } finally { ambitoActual = antes; }
+  }
+  const vigilados = () => [...reg.values()].reduce((n, c) => n + c.size, 0) + meterEls.length; // para las pruebas
   function refresh(addr) { reg.get(addr)?.forEach((f) => f()); }
-  function resetWatches() { reg.clear(); meterEls = []; }
+  function resetWatches() { reg.clear(); meterEls = []; for (const l of ambitos.values()) l.length = 0; }
 
   // ---------- Medidores (dB -60..0 -> 0..1)
   function meterDb(idx) {
@@ -175,7 +237,7 @@ window.XR = (() => {
   const meterPos = (db) => clamp((db + 60) / 60);
   // root: si se pasa, recibe la clase "clip" durante 15 s tras llegar a −1 dBFS (aviso de saturación).
   const CLIP_DB = -1, CLIP_MS = 15000;
-  function addMeter(iEl, idx, horiz = false, root = null) { meterEls.push({ iEl, idx, prop: horiz ? 'width' : 'height', root, clipT: 0, clip: false, d: -70, px: -1 }); }
+  function addMeter(iEl, idx, horiz = false, root = null) { meterEls.push({ ambito: ambitoActual, iEl, idx, prop: horiz ? 'width' : 'height', root, clipT: 0, clip: false, d: -70, px: -1 }); }
   // Aviso de saturación con el valor real, sin suavizar.
   setInterval(() => {
     const now = Date.now();
@@ -211,24 +273,30 @@ window.XR = (() => {
   // doble(x, y): qué hacer con un doble toque sin arrastrar. Se detecta a mano porque «dblclick» no siempre
   // llega en pantallas táctiles.
   function bindDrag(target, addr, { axis = 'y', def = 0, pad = 16, doble = null } = {}) {
-    let start = 0, startF = 0, pid = null, sy0 = 0, sx0 = 0, ultimoToque = 0;
+    let start = 0, startF = 0, pid = null, sy0 = 0, sx0 = 0, ultimoToque = 0, movido = false;
     target.addEventListener('pointerdown', (e) => {
       pid = e.pointerId; start = axis === 'y' ? e.clientY : e.clientX; startF = S.state[addr] ?? def;
-      sx0 = e.clientX; sy0 = e.clientY;
+      sx0 = e.clientX; sy0 = e.clientY; movido = false;
       target.setPointerCapture(pid); target.classList.add('drag'); dragging.add(addr);
     });
     if (doble) target.addEventListener('pointerup', (e) => {
-      if (Math.hypot(e.clientX - sx0, e.clientY - sy0) > 6) { ultimoToque = 0; return; } // fue un arrastre
+      if (e.pointerId !== pid) return;
+      if (movido) { ultimoToque = 0; return; } // fue un arrastre
       const t = Date.now();
       if (t - ultimoToque < 400) { ultimoToque = 0; doble(e.clientX, e.clientY); } else ultimoToque = t;
     });
     target.addEventListener('pointermove', (e) => {
       if (e.pointerId !== pid) return;
+      if (!movido) { // el temblor del dedo al tocar no cuenta como arrastre
+        if (Math.hypot(e.clientX - sx0, e.clientY - sy0) < 5) return;
+        movido = true; start = axis === 'y' ? e.clientY : e.clientX; startF = S.state[addr] ?? def;
+        return;
+      }
       const size = (axis === 'y' ? target.clientHeight : target.clientWidth) - pad;
       const delta = axis === 'y' ? start - e.clientY : e.clientX - start;
       send(addr, clamp(startF + delta / Math.max(40, size)));
     });
-    const end = (e) => { if (e.pointerId !== pid) return; pid = null; target.classList.remove('drag'); dragging.delete(addr); };
+    const end = (e) => { if (e.pointerId !== pid) return; pid = null; target.classList.remove('drag'); dragging.delete(addr); asentar(addr); };
     target.addEventListener('pointerup', end);
     target.addEventListener('pointercancel', end);
     // Sin rueda ni gestos del trackpad: al desplazar la página con dos dedos se movían parámetros sin querer.
@@ -237,34 +305,41 @@ window.XR = (() => {
   // Ventanita junto al dedo: «¿Llevar a 0 dB?». Se cierra sola, con Esc o tocando fuera.
   const UNIDAD = 0.75; // 0 dB en la ley del fader de la XR18
   let cerrarUnidad = null;
-  function pedirUnidad(addr, x, y) {
+  // cero: { f: posición de los 0 dB, pregunta: si hay que confirmar, texto: (f) => valor actual }
+  function irACero(addr, x, y, cero, en) {
     cerrarUnidad?.();
     const f = S.state[addr] ?? 0;
-    if (Math.abs(toDb(f)) < 0.05) return; // ya está a 0 dB (la consola redondea a pasos de 1/1023)
+    if (Math.abs(f - cero.f) < 0.0012) return; // ya está (la consola redondea a pasos de 1/1023)
+    if (!cero.pregunta) { send(addr, cero.f); return; }
     const box = el('div', 'unidad');
     box.setAttribute('role', 'dialog');
-    box.append(el('b', '', '¿Llevar a 0 dB?'), el('small', '', 'Ahora: ' + fmtDb(f) + ' dB'));
+    box.append(el('b', '', '¿Llevar a 0 dB?'), el('small', '', 'Ahora: ' + (cero.texto ? cero.texto(f) : fmtDb(f) + ' dB')));
     const si = el('button', 'si', 'Sí, a 0 dB'), no = el('button', '', 'Cancelar');
     const fila = el('div');
     fila.append(no, si);
     box.append(fila);
-    document.body.append(box);
+    // Dentro de una ventana (<dialog>), fuera de ella no se vería ni se podría pulsar.
+    (en?.closest('dialog[open]') || document.body).append(box);
+    if (box.showPopover) { box.popover = 'manual'; box.showPopover(); }
     const w = box.offsetWidth, h = box.offsetHeight;
     box.style.left = Math.max(8, Math.min(innerWidth - w - 8, x - w / 2)) + 'px';
     box.style.top = Math.max(8, Math.min(innerHeight - h - 8, y - h - 16)) + 'px';
     const fuera = (e) => { if (!box.contains(e.target)) cerrar(); };
-    const tecla = (e) => { if (e.key === 'Escape') cerrar(); if (e.key === 'Enter') { send(addr, UNIDAD); cerrar(); } };
+    const tecla = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cerrar(); } };
     const timer = setTimeout(() => cerrar(), 6000);
     function cerrar() {
       clearTimeout(timer); box.remove(); cerrarUnidad = null;
       document.removeEventListener('pointerdown', fuera, true); document.removeEventListener('keydown', tecla, true);
     }
-    si.onclick = () => { send(addr, UNIDAD); cerrar(); };
+    si.onclick = () => { send(addr, cero.f); cerrar(); };
     no.onclick = cerrar;
     setTimeout(() => { document.addEventListener('pointerdown', fuera, true); document.addEventListener('keydown', tecla, true); }, 0);
     cerrarUnidad = cerrar;
     si.focus({ preventScroll: true });
   }
+  const CERO_FADER = { f: UNIDAD, pregunta: true };
+  // Doble toque sobre un control: a su cero. Devuelve lo que espera bindDrag en «doble».
+  const alCero = (target, addr, cero) => (x, y) => irACero(addr, x, y, cero, target);
 
   // ---------- Tira vertical
   // o: { name, sub, color, addr, meter, muteAddr, muteMode: 'button'|'tag', soloAddr, panAddr, star: {on, toggle}, master, onScribble }
@@ -328,7 +403,7 @@ window.XR = (() => {
     tr.append(fill, u, cap);
     fz.append(tr);
     root.append(fz);
-    bindDrag(tr, o.addr, { doble: (x, y) => pedirUnidad(o.addr, x, y) });
+    bindDrag(tr, o.addr, { doble: alCero(tr, o.addr, CERO_FADER) });
     tr.title = 'Desliza para mover · doble toque: 0 dB';
 
     const db = el('div', 'db');
@@ -382,7 +457,7 @@ window.XR = (() => {
     u.style.left = 'calc(14px + (100% - 28px) * 0.75)';
     tr.append(fill, u, cap);
     hz.append(tr);
-    bindDrag(tr, o.addr, { axis: 'x', pad: 28, doble: (x, y) => pedirUnidad(o.addr, x, y) });
+    bindDrag(tr, o.addr, { axis: 'x', pad: 28, doble: alCero(tr, o.addr, CERO_FADER) });
     tr.title = 'Desliza para mover · doble toque: 0 dB';
     if (o.meter) {
       const m = el('div', 'meter h');
@@ -720,7 +795,7 @@ window.XR = (() => {
   return {
     S, on, emit, el, $, toDb, fromDb, fmtDb, clamp, pad2, colorOf, SCRIBBLE,
     idioma: window.XRIdioma?.id || 'es', ponIdioma: (n) => window.XRIdioma?.poner(n),
-    getPin, setPin, login, esperaPin: () => esperaPin, post, send, connect, presencia, cid, watch, refresh, resetWatches, addMeter, meterDb, bindDrag,
+    getPin, setPin, login, esperaPin: () => esperaPin, post, send, connect, presencia, cid, watch, refresh, resetWatches, ambito, soltar, vigilados, addMeter, meterDb, bindDrag, alCero, irACero, UNIDAD,
     strip, row, list, paged, group, groupedStrips, compactButton, cssVar, fullscreenButton, stripName, stripColor, busName,
   };
 })();

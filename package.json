@@ -1,6 +1,6 @@
 {
   "name": "xr18-monitores",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Control web de mezclas de monitores (in-ears) para Behringer XR18",
   "repository": "github:j-stbs/xr18-monitores",
   "homepage": "https://j-stbs.github.io/xr18-monitores-manual/",
@@ -9,6 +9,7 @@
     "start": "node server.js",
     "servicio": "node servicio.js",
     "simulador": "node simulador.js",
+    "test": "node pruebas/index.js",
     "probar": "node herramientas/probar-consola.js",
     "grabar": "node herramientas/grabar-usb.js",
     "reparar": "node herramientas/reparar-grabacion.js",

@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { oscMessage, parseOsc, parseMeterBlob } = require('./osc');
 const A = require('./analizador');
 const usb = require('./usb');
@@ -1527,6 +1528,7 @@ function atender(req, res) {
     const client = {
       res, cid, h, ip: who, tecnico: esTec, pendiente: quiereTec && !esTec, // pendiente: página del técnico sin PIN todavía
       mix: datos.bloqueo ? mixDe(h) : Number(url.searchParams.get('mix')) || 0, equipo: equipoDe(req.headers['user-agent']), desde: Date.now(),
+      orden: new Map(), // dirección -> número del último cambio recibido de esta pantalla
     };
     clients.add(client);
     if (!client.tecnico && datos.asignadas[h]) datos.asignadas[h].visto = Date.now();
@@ -1562,6 +1564,12 @@ function atender(req, res) {
       const comoMusico = musicianCanWrite(b.addr) && puedeEnMezcla(h, mix);
       const allowed = comoMusico || (techCanWrite(b.addr) && pinOk(req));
       if (!allowed) { res.writeHead(403).end(); return; }
+      // Cambio que llega después de otro más nuevo de la misma pantalla (reintentos con mal WiFi): ya no vale.
+      const orden = clientePorCid(req.headers['x-cid'])?.orden;
+      if (orden && Number.isSafeInteger(b.n)) {
+        if (b.n <= (orden.get(b.addr) ?? 0)) { res.writeHead(204).end(); return; }
+        orden.set(b.addr, b.n);
+      }
       const antes = state[b.addr];
       const ok = writeOsc(b.addr, b.value);
       if (ok && comoMusico && !req.headers['x-pin'] && antes !== state[b.addr]) apilar(mix, b.addr, antes);
@@ -2053,10 +2061,32 @@ function atender(req, res) {
   if (rel === 'servidor') rel = 'servidor.html';
   const file = path.join(PUBLIC, rel);
   if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403).end(); return; }
-  fs.readFile(file, (err, data) => {
+  estatico(file, (err, a) => {
     if (err) { res.writeHead(404).end('No encontrado'); return; }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
-    res.end(data);
+    const cab = { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', ETag: a.etag, Vary: 'Accept-Encoding' };
+    if (req.headers['if-none-match'] === a.etag) { res.writeHead(304, cab).end(); return; } // el navegador ya lo tiene
+    const gz = a.gzip && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+    if (gz) cab['Content-Encoding'] = 'gzip';
+    cab['Content-Length'] = (gz ? a.gzip : a.datos).length;
+    res.writeHead(200, cab);
+    res.end(gz ? a.gzip : a.datos);
+  });
+}
+
+// Archivos de public/ ya comprimidos, en memoria. Se vuelven a leer si cambian en el disco.
+const estaticos = new Map();
+function estatico(file, cb) {
+  fs.stat(file, (e, st) => {
+    if (e || !st.isFile()) return cb(e || new Error('No es un archivo'));
+    const clave = `${st.mtimeMs}-${st.size}`, hay = estaticos.get(file);
+    if (hay?.clave === clave) return cb(null, hay);
+    fs.readFile(file, (e2, datos) => {
+      if (e2) return cb(e2);
+      const a = { clave, datos, etag: `"${crypto.createHash('sha1').update(datos).digest('hex').slice(0, 20)}"`, gzip: null };
+      const fin = (gz) => { if (gz && gz.length < datos.length) a.gzip = gz; estaticos.set(file, a); cb(null, a); };
+      if (!/\.(html|js|css|json|svg)$/.test(file)) return fin(null);
+      zlib.gzip(datos, (e3, gz) => fin(e3 ? null : gz));
+    });
   });
 }
 
