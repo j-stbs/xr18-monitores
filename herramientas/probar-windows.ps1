@@ -35,7 +35,13 @@ $c = Get-Content $Cfg -Raw | ConvertFrom-Json; $c | Add-Member ipMezcladora '127
 Lanzar "$D\instalador\instalar.ps1"
 Prueba 'conserva el PIN' { (Hasta 30 { Estado }) -and (Login $pin) -eq 200 }
 Prueba 'conecta con la consola (simulador)' { Hasta 40 { (Estado).consola.conectada } }
-Prueba 'la página del técnico se sirve' { (Invoke-WebRequest "http://127.0.0.1:$((Estado).puerto)/tecnico").Content -match 'tecnico\.js' }
+Prueba 'la página del técnico se sirve' {
+  $base = "http://127.0.0.1:$((Estado).puerto)"
+  $pagina = (Invoke-WebRequest "$base/tecnico").Content
+  # El script principal: tecnico.js hasta la 1.2.1, tecnico/principal.js después.
+  if ($pagina -notmatch '<script[^>]*src="/?(tecnico(/principal)?\.js)') { return $false }
+  (Invoke-WebRequest "$base/$($Matches[1])").StatusCode -eq 200
+}
 
 Write-Host '— Caídas'
 $a = (Servidor)[0].ProcessId; Stop-Process -Id $a -Force
