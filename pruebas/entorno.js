@@ -28,7 +28,7 @@ async function levantar() {
     for (const p of [srv, sim]) if (p.exitCode === null) { p.kill(); await hasta(() => p.exitCode !== null || p.signalCode !== null, 3000, 30); }
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   };
-  const e = { url, dir, srv, cerrar };
+  const e = { url, dir, srv, sim, cerrar };
   // Orden del técnico (con PIN) y lectura del estado que ve cualquier pantalla.
   e.post = (ruta, cuerpo, cab = { 'X-Pin': PIN }) => fetch(url + ruta, { method: 'POST', headers: { 'Content-Type': 'application/json', ...cab }, body: JSON.stringify(cuerpo) });
   e.pantalla = async (q = '') => { // abre /api/events como un navegador; .init es el primer mensaje

@@ -809,6 +809,7 @@ function detectar(spec, fino) {
   if (!fbd.activo || typeof rtaCanal !== 'string' || rtaCanal !== 'o:' + fbd.actual) return;
   if (Date.now() - fbd.desde < ESPERA_CAMBIO) return;
   const id = fbd.actual;
+  if (ro?.salida === id) ro.oido = Date.now();
   const det = (fbd.det[id] ||= new FB.Detector(datos.fbd.escena));
   const nuevos = det.push(spec, Date.now(), fino);
   for (const a of nuevos) {
@@ -879,7 +880,7 @@ function pararFbd() {
 // Acaba al llegar al tope (12 dB por encima del nivel de partida), sin bandas libres o tras varios acoples,
 // y dice cuánto margen queda entre el nivel de antes y el acople.
 // Como dice el manual: no más de 4 muescas por salida y trabajar unos 6 dB por debajo del acople.
-const RO = { PASO: 1, CADA: 1200, RETRO: 4, PAUSA: 2500, SUBIDA: 12, MAX_ACOPLES: 4, MARGEN: 6 };
+const RO = { PASO: 1, CADA: 1200, RETRO: 4, PAUSA: 2500, SUBIDA: 12, MAX_ACOPLES: 4, MARGEN: 6, SORDO: 400, SIN_DATOS: 1000 };
 const faderDb = (f) => (f <= 0 ? -90 : f >= 0.5 ? f * 40 - 30 : f >= 0.25 ? f * 80 - 50 : f >= 0.0625 ? f * 160 - 70 : f * 480 - 90);
 const dbFader = (d) => (d >= 10 ? 1 : d >= -10 ? (d + 30) / 40 : d >= -30 ? (d + 50) / 80 : d >= -60 ? (d + 70) / 160 : d > -90 ? (d + 90) / 480 : 0);
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -888,7 +889,7 @@ const roHechos = {};
 
 function roEstado() {
   if (!ro) return null;
-  const { timer, esperado, ...pub } = ro;
+  const { timer, esperado, oido, ...pub } = ro;
   return { ...pub, actual: r1(faderDb(state[ro.fader] ?? 0)) };
 }
 function roEscribir(db) {
@@ -906,6 +907,7 @@ function roIniciar(id, auto) {
   ro = {
     salida: id, nombre: o.nombre, sub: o.sub, fader: o.fader, auto, fase: auto ? 'subiendo' : 'manual', colchon: RO.MARGEN, maxMuescas: RO.MAX_ACOPLES,
     encendio: !fbd.activo, antes: r1(faderDb(state[o.fader] ?? 0)), acoples: [], siguiente: Date.now() + 1500,
+    oido: Date.now() + 2000, // margen para que llegue el primer espectro de esta salida
   };
   const desde = Math.max(ro.antes, -30); // con el fader muy abajo se empieza en −30 dB
   ro.desde = desde;
@@ -919,9 +921,27 @@ function roIniciar(id, auto) {
   console.log(`Ring-out ${o.nombre}: desde ${desde} dB hasta ${ro.techo} dB (${auto ? 'automático' : 'a mano'})`);
   avisarFbd();
 }
+// Bajar el fader sin fiarse de un solo envío: si la consola no lo confirma, se repite hasta 10 s. Solo baja, nunca sube,
+// y se deja en cuanto alguien mueve ese fader desde la app.
+let roBajada = null;
+function roAsegurar(addr, v) {
+  const b = (roBajada = { addr, t: Date.now() });
+  const paso = () => {
+    if (roBajada !== b || Date.now() - b.t > 10000) return;
+    if ((ultimaResp.get(addr) || 0) > b.t && state[addr] <= v + 0.002) { roBajada = null; return; }
+    writeOsc(addr, v);
+    setTimeout(() => { if (roBajada === b) enqueue(addr); }, 100);
+    setTimeout(paso, 600);
+  };
+  paso();
+}
 function roPaso() {
   if (!ro || ro.fase === 'fin') return;
   const now = Date.now(), db = faderDb(state[ro.fader] ?? 0);
+  // Sin el analizador de la consola no se oirían los acoples: no se sube, y si no vuelve enseguida se para la prueba.
+  const sordo = now - ro.oido;
+  if (sordo > RO.SIN_DATOS) { roFin('sin-datos'); return; }
+  if (sordo > RO.SORDO) return;
   ro.maximo = Math.max(ro.maximo, r1(db));
   if (ro.fase === 'pausa') { if (now >= ro.hasta) { ro.fase = ro.auto ? 'subiendo' : 'manual'; ro.siguiente = now + RO.CADA; avisarFbd(); } return; }
   if (ro.fase !== 'subiendo' || now < ro.siguiente) return;
@@ -962,7 +982,8 @@ function roFin(motivo) {
   const final = ro.acoples.length ? Math.min(base, ro.seguro) : base;
   roEscribir(final);
   ro.final = r1(final);
-  if (motivo !== 'cancelado' && motivo !== 'parado') roHechos[ro.salida] = { t: Date.now(), acoples: ro.acoples.length, ganado: ro.ganado, final: ro.final };
+  if (motivo === 'sin-datos') roAsegurar(ro.fader, ro.esperado);
+  if (motivo !== 'cancelado' && motivo !== 'parado' && motivo !== 'sin-datos') roHechos[ro.salida] = { t: Date.now(), acoples: ro.acoples.length, ganado: ro.ganado, final: ro.final };
   delete fbd.det[ro.salida]; // vuelve a la sensibilidad elegida en el panel
   if (ro.encendio && fbd.activo) { ro.encendio = false; pararFbd(); }
   registrarEvento(`Ring-out en ${ro.nombre}: ${ro.acoples.length} acople(s)${ro.ganado != null ? `, +${ro.ganado} dB ganados` : ''}; fader a ${ro.final} dB`);
@@ -1571,6 +1592,7 @@ function atender(req, res) {
         orden.set(b.addr, b.n);
       }
       const antes = state[b.addr];
+      if (roBajada?.addr === b.addr) roBajada = null;
       const ok = writeOsc(b.addr, b.value);
       if (ok && comoMusico && !req.headers['x-pin'] && antes !== state[b.addr]) apilar(mix, b.addr, antes);
       // Sin dispositivo identificado (p. ej. la pestaña se reconectó): si trae PIN, es el técnico.
@@ -1786,7 +1808,7 @@ function atender(req, res) {
         case 'ringout-nivel': {
           const d = Number(b.db);
           if (!ro || ro.fase !== 'fin' || !(d >= -90 && d <= 10)) return bad();
-          roEscribir(d); ro.final = r1(d);
+          roBajada = null; roEscribir(d); ro.final = r1(d);
           return ok();
         }
         case 'ringout-cerrar': if (ro && ro.fase !== 'fin') return bad(409); ro = null; return ok();

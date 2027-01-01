@@ -2046,8 +2046,9 @@
           tope: 'Llegó al tope de la prueba.', suficiente: `Con ${R.maxMuescas} cortes ya basta: más ganan muy poco y dejan la voz hueca. Si necesitas más volumen, recoloca el monitor o los micrófonos.`,
           'sin-bandas': 'No quedan bandas libres en la EQ de esta salida para más cortes.', limite: 'Un acople siguió con el corte más hondo permitido (Prof. máx. en Acoples).',
           cancelado: 'Lo paraste antes de terminar.', terminado: '', parado: 'Se apagó el detector.',
+          'sin-datos': 'Dejó de llegar el analizador de la consola y sin él no se oyen los acoples. Revisa la conexión y repite la prueba.',
         };
-        body.append(titulo(R.motivo === 'cancelado' || R.motivo === 'parado' ? 'Ring-out detenido' : R.ganado > 0 ? 'Listo: la salida aguanta más volumen' : nm ? 'Listo: acople cortado' : 'Listo: no hay acoples que cortar', nombreSal(R)));
+        body.append(titulo(['cancelado', 'parado', 'sin-datos'].includes(R.motivo) ? 'Ring-out detenido' : R.ganado > 0 ? 'Listo: la salida aguanta más volumen' : nm ? 'Listo: acople cortado' : 'Listo: no hay acoples que cortar', nombreSal(R)));
         const g = el('div', 'rores'), dato = (v, t, c = '') => { const d = el('div', c); d.append(el('b', '', v), el('span', '', t)); g.append(d); };
         if (R.ganado > 0) dato(sdb(R.ganado), 'de volumen ganado antes de acoplar' + (R.exacto ? '' : ' (como mínimo)'), 'ok');
         else if (R.acoples.length) dato(sdb(R.margen), 'entre tu nivel de antes y el acople');

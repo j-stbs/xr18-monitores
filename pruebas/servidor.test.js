@@ -29,6 +29,30 @@ test('servidor con el simulador', async (t) => {
     assert.ok(await hasta(async () => cerca((await e.estado())['/ch/06/mix/fader'], 0.33), 4000), 'el canal enlazado no lo siguió');
     await pon('/config/chlink/5-6', 0);
   });
+  await t.test('faders de los buses: técnico y músico', async () => {
+    const m = { 'X-Disp': 'm'.repeat(24) };
+    for (let b = 1; b <= 6; b++) { const a = `/bus/${b}/mix/fader`; assert.strictEqual((await pon(a, 0.3 + b / 20)).status, 204, a); }
+    assert.strictEqual((await e.post('api/mezcla', { accion: 'elegir', mix: 3 }, m)).status, 200);
+    assert.strictEqual((await pon('/bus/3/mix/fader', 0.6, {}, m)).status, 204); assert.strictEqual((await pon('/bus/4/mix/fader', 0.6, {}, m)).status, 403);
+    const consola = () => [1, 2, 3, 4, 5, 6].map((b) => Number([...e.sim.texto.matchAll(new RegExp(`SET /bus/${b}/mix/fader (\\S+)`, 'g'))].at(-1)?.[1]));
+    const quiero = [0.35, 0.4, 0.6, 0.5, 0.55, 0.6];
+    assert.ok(await hasta(() => consola().every((v, i) => cerca(v, quiero[i])), 3000), `la consola recibió ${consola()}`);
+  });
+  await t.test('ring-out: sube con el analizador y se para, bajando el fader, si deja de llegar', { skip: process.platform === 'win32' }, async () => {
+    const ro = async () => { const p = await e.pantalla(); p.cerrar(); return p.init.acoples.ringout; };
+    await pon('/bus/4/mix/fader', 0.5); await espera(200);
+    assert.strictEqual((await e.post('api/acoples', { accion: 'ringout', salida: 'b4', auto: true })).status, 204);
+    try {
+      assert.ok(await hasta(async () => (await ro()).actual > -8.5, 8000), 'no sube con el analizador en marcha');
+      e.sim.kill('SIGSTOP'); const antes = (await ro()).actual;
+      let max = antes; const r = await hasta(async () => { const x = await ro(); max = Math.max(max, x.actual); return x.fase === 'fin' && x; }, 4000);
+      assert.ok(r, 'siguió en marcha sin analizador'); assert.strictEqual(r.motivo, 'sin-datos'); assert.ok(max <= antes + 1.1, `subió a ciegas de ${antes} a ${max}`);
+      await espera(1500);
+    } finally { e.sim.kill('SIGCONT'); }
+    const ultimo = () => Number([...e.sim.texto.matchAll(/SET \/bus\/4\/mix\/fader (\S+)/g)].at(-1)?.[1]);
+    await espera(1500); assert.ok(cerca(ultimo(), 0.5), `la consola quedó en ${ultimo()}`);
+    await e.post('api/acoples', { accion: 'ringout-cerrar' });
+  });
   await t.test('direcciones y cuerpos inválidos no lo tumban', async () => {
     assert.strictEqual((await pon('/inventada', 1)).status, 403);
     for (const c of [null, [], 5, { addr: {} }, { addr: '/ch/01/mix/fader', value: null }]) assert.ok((await e.post('api/set', c)).status >= 400);

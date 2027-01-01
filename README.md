@@ -293,7 +293,7 @@ estrecha de la XR18) en la **EQ de 6 bandas de esa salida**. Un par de mezclas e
   y el fader baja 4 dB; luego sigue. Para en el tope, tras 4 muescas o si ya no puede cortar más.
   Al final dice dónde acopló, cuánto volumen se ganó y cuánto margen queda sobre tu nivel, y deja el fader en tu
   nivel de antes o 6 dB bajo el acople si tu nivel estaba demasiado cerca. Si tocas el fader, sigues tú a mano.
-  Cerrar el asistente detiene la prueba. Si el detector estaba apagado, se enciende solo para el ring-out y se vuelve a apagar.
+  Cerrar el asistente detiene la prueba. También se detiene, y baja el fader, si pasa 1 s sin llegar el analizador de la consola. Si el detector estaba apagado, se enciende solo para el ring-out y se vuelve a apagar.
 - Panel compacto: una fila por salida con sus 6 bandas de EQ como casillas. Naranja = muesca del detector
   (frecuencia y dB), gris = banda que usas tú (no se toca), vacía = libre. Los acoples pendientes aparecen en la fila.
 - Toca una muesca naranja para quitarla, o **Borrar todas las muescas**. Lo quitado no se vuelve a cortar

@@ -1193,6 +1193,7 @@ XRIdioma.cargar({
   "Un acople siguió con el corte más hondo permitido (Prof. máx. en Acoples).": "One feedback continued with the deepest cut allowed (Max. depth in Feedback).",
   "Lo paraste antes de terminar.": "You stopped it before the end.",
   "Ring-out detenido": "Ring-out stopped",
+  "Dejó de llegar el analizador de la consola y sin él no se oyen los acoples. Revisa la conexión y repite la prueba.": "The mixer's analyzer stopped arriving, and without it feedback can't be heard. Check the connection and run the test again.",
   "Listo: la salida aguanta más volumen": "Done: the output can go louder",
   "Listo: no hay acoples que cortar": "Done: there's no feedback to cut",
   "de volumen ganado antes de acoplar": "more volume before feedback",
