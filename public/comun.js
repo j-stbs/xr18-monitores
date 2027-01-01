@@ -281,7 +281,7 @@ window.XR = (() => {
     if (doble) target.addEventListener('pointerup', (e) => {
       if (e.pointerId !== pid) return;
       if (movido) { ultimoToque = 0; return; } // fue un arrastre
-      const t = Date.now();
+      const t = e.timeStamp; // la hora del toque, no la de atenderlo: con el navegador ocupado se perdían dobles toques
       if (t - ultimoToque < 400) { ultimoToque = 0; doble(e.clientX, e.clientY); } else ultimoToque = t;
     });
     target.addEventListener('pointermove', (e) => {

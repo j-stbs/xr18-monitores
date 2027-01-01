@@ -52,7 +52,10 @@ test('navegador', { skip: disponible ? false : 'hace falta Chrome y Node.js 22 o
     await cero('Canal: envío a la mezcla 3', barra('3 · '), nivel(1), 0.75, { pide: true });
     await cero('Canal: ajuste USB', barra('Ajuste USB'), '/ch/01/preamp/rtntrim', 0.5);
     await cero('Canal: ganancia', barra('Ganancia'), '/headamp/01/gain', 12 / 72, { pide: true, desde: 0.5 });
-    await clic('#chDlg .tabs button', 'EQ'); await cero('EQ: ganancia', barra('Ganancia'), '/ch/01/eq/1/g', 0.5);
+    await clic('#chDlg .tabs button', 'EQ');
+    const alto = (n) => ev(`(()=>{const r=document.querySelector('#chDlg .reschips'),c=[];for(let i=0;i<${n};i++)for(const k of['reschip','tg']){const b=document.createElement('button');b.className=k;b.textContent='1.25 kHz +9 dB Cortar';r.append(b);c.push(b)}const s=r.offsetHeight+' '+(r.scrollHeight<=r.clientHeight);c.forEach(b=>b.remove());return s})()`);
+    assert.strictEqual(await alto(6), await alto(0), 'las resonancias mueven los controles de la EQ');
+    await cero('EQ: ganancia', barra('Ganancia'), '/ch/01/eq/1/g', 0.5);
     await ev("XR.send('/ch/01/eq/2/type',2);XR.send('/ch/01/eq/2/f',.5);XR.send('/ch/01/eq/2/g',.7)"); await espera(400);
     const pt = await ev("(()=>{const c=document.querySelector('#chDlg canvas.eq');c.scrollIntoView({block:'center'});const r=c.getBoundingClientRect(),p=c._pts.find(p=>p.n===2);return {x:r.x+p.x,y:r.y+p.y}})()");
     await N.doble(pt); assert.ok(cerca(await val('/ch/01/eq/2/g'), 0.5), 'punto de la curva de EQ'); assert.ok(cerca(await val('/ch/01/eq/2/f'), 0.5), 'el doble toque movió la frecuencia');

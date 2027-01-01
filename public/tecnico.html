@@ -125,7 +125,9 @@
   .mb.src { opacity: .55; border-style: dashed; }
   .cpbtn { padding: 7px 12px; font-size: 13px; border-radius: 99px; display: inline-flex; gap: 6px; align-items: center; }
   .cpbtn .ico { font-size: 15px; line-height: 1; }
-  @media (max-width: 640px) { .cpbtn { width: 36px; height: 36px; padding: 0; justify-content: center; } .cpbtn .t { display: none; } }
+  /* Cabecera de la ficha en una sola línea: si falta sitio, los botones se quedan en icono y los colores se deslizan. */
+  @media (min-width: 641px) { #chDlg .chhead { flex-wrap: nowrap; } #chDlg .chhead > * { flex: none; } #chDlg .chhead .sp { flex: 1; } #chDlg .swatches { flex: 0 1 auto; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 4px; } #chDlg .swatches button { flex: none; } }
+  @media (max-width: 1000px) { .cpbtn { width: 36px; height: 36px; padding: 0; justify-content: center; } .cpbtn .t { display: none; } }
   .tg.mutebtn.on { background: var(--mute); border-color: var(--mute); }
   @media (max-width: 700px) { .miembros { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   /* Frente del efecto (aparato de rack simulado) */
@@ -198,7 +200,11 @@
   }
   @media (max-width: 700px) { .geq { grid-template-columns: repeat(31, 26px); } }
   /* Analizador */
-  .reschips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  /* Alto fijo: las resonancias van y vienen, y si la fila creciera, los controles de debajo saltarían bajo el dedo. */
+  .reschips { display: flex; gap: 6px; align-items: center; height: 42px; flex: none; overflow: auto hidden; scrollbar-width: none; }
+  .reschips > :not(.note) { flex: none; }
+  .reschips .tg { padding: 6px 14px; font-size: 13px; }
+  .reschips .note { min-width: 230px; line-height: 1.15; margin: 0; }
   .reslabel { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin-right: 4px; }
   .reschip { padding: 7px 12px; border-radius: 999px; background: color-mix(in srgb, #e5484d 12%, var(--panel)); border: 1px solid color-mix(in srgb, #e5484d 30%, transparent); font-size: 13px; }
   .reschip span { margin-left: 6px; color: #e5484d; font-weight: 700; }

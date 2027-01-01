@@ -36,18 +36,18 @@ export function pestanaEq(s, body) {
     if (S.acoples.activo) resBox.append(el('span', 'note', 'El detector de acoples está usando el analizador. Detenlo para ver el espectro de los canales.'));
     else if (!ui.analizador) resBox.append(el('span', 'note', 'Activa el analizador para detectarlas.'));
     else if (!list.length) resBox.append(el('span', 'note', an ? 'Ninguna marcada ahora mismo.' : 'Esperando datos del analizador…'));
+    if (S.deshacer[ch]) { // delante: así no queda fuera de la vista si hay muchas
+      const u = el('button', 'tg', 'Deshacer');
+      u.type = 'button';
+      u.onclick = () => XR.post('api/deshacer', { canal: ch });
+      resBox.append(u);
+    }
     for (const r of list) {
       const bt = el('button', 'reschip');
       bt.type = 'button';
       bt.innerHTML = `<b>${hz(r.f)}</b> +${r.exceso} dB <span>Cortar ${r.ganancia} dB</span>`;
       bt.onclick = () => XR.post('api/cortar', { canal: ch, f: r.f, ganancia: r.ganancia, q: r.q });
       resBox.append(bt);
-    }
-    if (S.deshacer[ch]) {
-      const u = el('button', 'tg', 'Deshacer');
-      u.type = 'button';
-      u.onclick = () => XR.post('api/deshacer', { canal: ch });
-      resBox.append(u);
     }
   };
   // EQ 1 / EQ 2: dos ajustes por canal (p. ej. dos personas con el mismo micrófono).
