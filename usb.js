@@ -86,4 +86,4 @@ function start(cfg, canal, onFrame) {
   return () => p.kill();
 }
 
-module.exports = { fft, spectrum, SIZE, RATE, hasFfmpeg, start };
+module.exports = { spectrum, hasFfmpeg, start };

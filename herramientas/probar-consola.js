@@ -23,6 +23,7 @@ const { spawn, execFileSync } = require('child_process');
 const { oscMessage, parseOsc, parseMeterBlob } = require('../osc');
 const UN = require('../public/ultranet.js');
 const FX = require('../public/efectos.js');
+const FAB = require('../fabrica.js');
 
 const RAIZ = path.join(__dirname, '..');
 const PUERTO_XR = 10024;
@@ -282,7 +283,6 @@ let servidor = null;
 let TMP = null; // datos, escenas y config del servidor de prueba
 let V0 = {};
 let TIPOS_APP = {};
-let restaurando = false;
 
 // Escribe en lotes de 8 y, tras cada lote, espera la respuesta a una consulta (la consola ya lo procesó).
 // Luego relee todo y reenvía lo que no coincida (hasta 3 rondas). Devuelve las direcciones que respondieron.
@@ -303,7 +303,6 @@ async function escribirComprobando(lista) { // [[addr, tipo, valor]]
 
 async function restaurarTodo({ comprobar = true } = {}) {
   if (!originales.size) return { total: 0, mal: [] };
-  restaurando = true;
   const lista = [...originales];
   const si = await escribirComprobando(lista.map(([a, o]) => [a, o.tipo, o.valor]));
   const mal = [];
@@ -1014,6 +1013,23 @@ async function copiarAjustes() {
   await esperar(200);
 }
 
+// Canal a valores de fábrica, en el canal en silencio y deshaciendo. Sin «Ganancia, 48V y entrada»: no se toca el phantom.
+async function canalDeFabrica() {
+  seccion('5d', 'Canal a valores de fábrica (el canal en silencio; se deshace)');
+  const impar = TC && (TC % 2 ? TC : TC - 1);
+  if (!TC || V0[`/config/chlink/${impar}-${impar + 1}`] === 1) { res('omitido', TC ? `El canal ${TC} está enlazado en estéreo: no se probó.` : 'Sin canal en silencio: no se probó.'); return; }
+  const partes = FAB.PARTES.filter((p) => p !== 'entrada'), lista = FAB.valores(TC, partes).filter(([a]) => V0[a] !== undefined);
+  for (const [a] of lista) apuntar(a);
+  const mira = async (quiero) => { await esperar(300); await leerLista(lista.map(([a]) => a)); return lista.filter(([a, v]) => !iguales(V[a], quiero(a, v), 0.002)).map(([a, v]) => `${a}: ${fmt(V[a])} (se esperaba ${fmt(quiero(a, v))})`); };
+  const r = await api('POST', '/api/fabrica', { canal: TC, partes }, { pin: true, timeout: 30000 });
+  const mal = await mira((a, v) => v);
+  res(r.status === 200 && !mal.length ? 'ok' : 'fallo', `Canal ${TC} a fábrica (${r.status}): ${lista.length - mal.length} de ${lista.length} valores en la consola.`, mal.slice(0, 8));
+  const d = await api('POST', '/api/deshacer', { canal: TC }, { pin: true, timeout: 30000 });
+  const mal2 = await mira((a) => V0[a]);
+  res(d.status === 204 && !mal2.length ? 'ok' : 'fallo', `Deshacer (${d.status}): ${lista.length - mal2.length} de ${lista.length} valores como antes.`, mal2.slice(0, 8));
+  crudo.fabrica = { canal: TC, valores: lista.length, mal, malDeshacer: mal2 };
+}
+
 // ---------------------------------------------------------------- 6. Escenas
 async function escenas() {
   seccion(6, 'Escenas: guardar y cargar por UDP');
@@ -1605,6 +1621,7 @@ async function main() {
     await escriturasApp();
     await vistaMusicos();
     await copiarAjustes();
+    await canalDeFabrica();
     await escenas();
     await analizador();
   }

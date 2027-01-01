@@ -65,4 +65,4 @@ function parseMeterBlob(blob) {
   return out;
 }
 
-module.exports = { oscString, oscMessage, readString, parseOsc, parseMeterBlob };
+module.exports = { oscMessage, parseOsc, parseMeterBlob };

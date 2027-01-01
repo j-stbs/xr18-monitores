@@ -142,6 +142,8 @@ El resto de este README es la referencia técnica.
   (en el móvil, arriba en horizontal) con M/S; abajo, la **barra de canales** con su medidor y mute para
   saltar a otro canal sin cerrar (se queda en la misma pestaña). También ‹ › en la cabecera o ← →.
   Las pestañas Gate/EQ/Compresor llevan un punto verde si ese bloque está encendido.
+  **De fábrica** (cabecera) devuelve el canal, entero o por partes, a los valores con los que sale la consola, y se puede deshacer
+  (valores en `fabrica.js`, leídos de canales sin tocar de una XR18 real);
   **Copiar a…** (cabecera) copia paso alto, gate, EQ o compresor a otros canales (p. ej. VOX 1 → VOX 2-4);
   los canales con el mismo nombre llegan marcados. No copia ganancia ni phantom. Cada canal guarda su Deshacer.
   Mute (M), solo (S) y panorama por tira; buses, FX sends y Main LR.
@@ -321,6 +323,24 @@ Pensado para una red local de confianza, sin publicarlo en internet: el tráfico
 
 Para avisar de un fallo de seguridad, abre una incidencia sin los detalles y te diremos por dónde contarlos en privado.
 
+## Cómo está organizado el código del técnico
+
+La pantalla del técnico son módulos de JavaScript en `public/tecnico/`, sin compilar nada. `tecnico.html` carga `principal.js`, que carga los demás:
+
+| Módulo | Qué contiene |
+|---|---|
+| `principal.js` | Arranque y conexión |
+| `estado.js` | Lo que comparten los módulos: capa elegida, ficha abierta y qué repintar (`ui`) |
+| `controles.js`, `textos.js`, `graficas.js`, `piezas.js`, `usb.js` | Piezas comunes: barras y botones, nombres y formatos, curvas de EQ y dinámica, trozos de ficha, fuentes y niveles USB/Ultranet |
+| `mesa.js` | PIN, capas, tiras y botones de mute |
+| `ficha.js` | El diálogo de las fichas: teclas, repintado y cierre |
+| `canal.js`, `canal-pestanas.js`, `canal-eq.js`, `canal-asistente.js` | Ficha de canal y sus pestañas |
+| `salidas.js`, `efectos.js`, `efectos-frente.js` | Fichas de salidas y efectos |
+| `nombres.js`, `copiar.js`, `fabrica.js`, `grupos.js` | Nombres, DCA, grupos, copiar ajustes y valores de fábrica |
+| `herramientas.js` | Menú Herramientas; cada una en su módulo: `musicos.js`, `historial.js`, `ganancia.js`, `ringout.js`, `acoples.js`, `escenas.js`, `ruteo.js`, `grabar.js` |
+
+Al añadir un módulo, añade también su línea `modulepreload` en `tecnico.html` (`npm test` avisa si falta).
+
 ## Idiomas
 
 La interfaz está escrita en español. `public/idioma.js` la traduce al inglés en el navegador con `public/idioma-en.js`:
@@ -400,13 +420,15 @@ En modo completo, además:
    (envío y volumen general prohibidos) y lo deja todo como estaba.
 3. **Copiar ajustes**: copia paso alto, EQ y compresor del canal más distinto al canal en silencio,
    comprueba que llegan a la consola y que *Deshacer* los devuelve.
-4. Guarda y carga una escena por UDP y comprueba que no se pierde nada.
-5. Prueba el asistente (voz y los perfiles de bombo y bajo, que solo se proponen) y el detector de acoples.
+4. **Canal a valores de fábrica**: lo hace en el canal en silencio, sin tocar ganancia ni phantom, comprueba cada valor
+   en la consola y que *Deshacer* los devuelve.
+5. Guarda y carga una escena por UDP y comprueba que no se pierde nada.
+6. Prueba el asistente (voz y los perfiles de bombo y bajo, que solo se proponen) y el detector de acoples.
    El asistente de ring-out no se prueba solo: sube el volumen hasta que acopla, así que se prueba a mano.
-6. Con música:
+7. Con música:
    - comprueba si el medidor va después de la ganancia y antes del fader;
    - comprueba qué fuente del RTA es cada mezcla (incluida la 6) y cuál es el Main.
-7. Opcional: graba 20 s de voz hablada por un micrófono, con la PA como en un culto, y guarda los
+8. Opcional: graba 20 s de voz hablada por un micrófono, con la PA como en un culto, y guarda los
    espectros en `voz-sala.json` para ajustar el análisis de la sala con la sala real. Pregunta antes y
    propone el canal de la voz principal; con `--si` solo se hace si se indica el canal (`--voz 1`).
 

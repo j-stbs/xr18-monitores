@@ -137,4 +137,4 @@ function muesca(base, nb, f, state, propias, { inicial = -6, paso = 3, max = -12
   };
 }
 
-module.exports = { ESCENAS, Detector, esZumbido, muesca, bandas, contarLibres, vFreq, fDe };
+module.exports = { ESCENAS, Detector, muesca, bandas, contarLibres, fDe };

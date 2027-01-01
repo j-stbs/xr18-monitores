@@ -282,7 +282,7 @@
     if (m) choose(m);
   });
   XR.compactButton($('btnCompact'));
-  XR.fullscreenButton($('btnFs'), () => XRDialogo.avisar('En iPhone: pulsa Compartir → "Añadir a pantalla de inicio" y ábrela desde el icono para verla a pantalla completa.'));
+  XR.fullscreenButton($('btnFs'));
   XR.on('structure', render);
   XR.on('vista', render); // el técnico cambió qué mezclas se ofrecen o qué ve esta
   XR.on('status', updateHeader);

@@ -74,6 +74,25 @@ test('navegador', { skip: disponible ? false : 'hace falta Chrome y Node.js 22 o
     await ev("(async()=>{const n=[...document.querySelectorAll('.strip .scribble')].filter(b=>b.offsetParent),d=document.getElementById('chDlg');for(let i=0;i<40;i++){n[i%5].click();const t=[...d.querySelectorAll('.tabs button')];t[i%t.length].click();await new Promise(r=>setTimeout(r,15));d.close()}})()"); await espera(300);
     const despues = await ev('XR.vigilados()'); assert.ok(despues <= antes + 5, `de ${antes} a ${despues}`);
   });
+  await t.test('canal a valores de fábrica desde su ficha, y deshacer', async () => {
+    const a = '/ch/02/eq/1/g', antes = await val(a), nombre = await val('/ch/02/config/name');
+    await ev("[...document.querySelectorAll('.strip .scribble')].filter(b=>b.offsetParent)[1].click()"); await espera(200);
+    await clic('#chDlg .cpbtn', 'De fábrica'); await clic('#nameDlg .tg', 'Fader');
+    await clic('#nameDlg button', 'Restaurar lo marcado');
+    const dice = (t) => hasta(() => ev(`document.querySelector('#nameDlg [role=status]').textContent.includes('${t}')`), 8000);
+    assert.ok(await dice('Hecho'), await ev("document.querySelector('#nameDlg [role=status]').textContent"));
+    assert.ok(cerca(await val(a), 0.5)); assert.strictEqual(await val('/ch/02/config/name'), ''); assert.ok(await val('/ch/02/mix/fader') > 0.1, 'bajó el fader sin estar marcado');
+    await clic('#nameDlg button', 'Deshacer'); assert.ok(await dice('Deshecho')); assert.ok(cerca(await val(a), antes)); assert.strictEqual(await val('/ch/02/config/name'), nombre);
+    await ev("document.getElementById('nameDlg').close();document.getElementById('chDlg').close()");
+  });
+  await t.test('pantalla completa sin permiso: avisa; y el PIN no es un campo de contraseña', async () => {
+    await ev("document.documentElement.requestFullscreen=()=>Promise.reject(new Error('no'));document.getElementById('btnFs').click()"); await espera(200);
+    assert.match(await ev("document.querySelector('dialog.pregunta')?.textContent||''"), /pantalla completa/); await ev("document.querySelector('dialog.pregunta').close()");
+    await ev("document.getElementById('btnOut').click()"); await espera(150);
+    const p = await ev("(()=>{const i=document.querySelector('.pinbox input');return [i.type,i.autocomplete,getComputedStyle(i).webkitTextSecurity]})()"); assert.deepStrictEqual(p, ['text', 'off', 'disc']);
+    await ev("(()=>{const i=document.querySelector('.pinbox input');i.value='246813';i.form.requestSubmit()})()");
+    assert.ok(await hasta(() => ev("!!document.querySelector('.strip .scribble')"), 4000), 'no entra con el PIN');
+  });
   await t.test('en inglés no queda español a la vista', async () => {
     await ev("localStorage.setItem('idioma','en')"); await N.cmd('Page.addScriptToEvaluateOnNewDocument', { source: "localStorage.setItem('idioma','en')" }); await N.ir('tecnico');
     await ev("[...document.querySelectorAll('.strip .scribble')].filter(b=>b.offsetParent)[0].click()"); await espera(300);

@@ -3,7 +3,6 @@
 window.XR = (() => {
   // ---------- Ley de fader de la XR18 (valor 0..1 <-> dB)
   const toDb = (f) => f <= 0 ? -Infinity : f >= 0.5 ? f * 40 - 30 : f >= 0.25 ? f * 80 - 50 : f >= 0.0625 ? f * 160 - 70 : f * 480 - 90;
-  const fromDb = (d) => d >= 10 ? 1 : d >= -10 ? (d + 30) / 40 : d >= -30 ? (d + 50) / 80 : d >= -60 ? (d + 70) / 160 : d > -90 ? (d + 90) / 480 : 0;
   function fmtDb(f) {
     const d = toDb(f);
     if (d === -Infinity) return '−∞';
@@ -160,11 +159,11 @@ window.XR = (() => {
       emit('update', d);
     });
     es.addEventListener('meters', (e) => { S.meters = JSON.parse(e.data); });
-    es.addEventListener('rta', (e) => { S.rta = JSON.parse(e.data); emit('rta'); });
+    es.addEventListener('rta', (e) => { S.rta = JSON.parse(e.data); });
     es.addEventListener('ultranet', (e) => { S.ultranet = JSON.parse(e.data); emit('ultranet'); });
     es.addEventListener('fxmeters', (e) => { S.fxMet = JSON.parse(e.data); emit('fxmeters'); });
     es.addEventListener('reduccion', (e) => { S.reduccion = JSON.parse(e.data); });
-    es.addEventListener('analisis', (e) => { S.analisis = JSON.parse(e.data); emit('analisis'); });
+    es.addEventListener('analisis', (e) => { S.analisis = JSON.parse(e.data); });
     es.addEventListener('asistente', (e) => { const d = JSON.parse(e.data); S.asistente[d.canal] = d; emit('asistente', d); });
     es.addEventListener('deshacer', (e) => { const d = JSON.parse(e.data); S.deshacer[d.canal] = d.disponible; emit('deshacer', d); });
     es.addEventListener('eqslots', (e) => { const d = JSON.parse(e.data); S.eqSlots[d.canal] = d; emit('eqslots', d); });
@@ -726,19 +725,6 @@ window.XR = (() => {
     if (e.key === 'ArrowLeft' || e.key === 'PageUp') document.querySelector('.pagebar .prev:not(:disabled)')?.click();
   });
 
-  // ---------- Grupos plegables
-  function group(nombre, items, key) {
-    const g = el('section', 'grp');
-    const k = `grp-${key}-${nombre}`;
-    if (localStorage.getItem(k) === '1') g.classList.add('closed');
-    const b = el('button', 'gname', nombre);
-    b.onclick = () => { const c = g.classList.toggle('closed'); localStorage.setItem(k, c ? '1' : '0'); };
-    const box = el('div', 'gstrips');
-    box.append(...items);
-    g.append(b, box);
-    return g;
-  }
-
   // Reparte las tiras visibles en los grupos configurados (+ "Otros" con lo que no esté en ninguno).
   function groupedStrips(filter) {
     const visible = S.strips.filter(filter);
@@ -777,13 +763,13 @@ window.XR = (() => {
     try { if ('wakeLock' in navigator && !lock) { lock = await navigator.wakeLock.request('screen'); lock.onrelease = () => (lock = null); } } catch {}
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
-  function fullscreenButton(btn, onFail) {
+  function fullscreenButton(btn) {
     btn.onclick = async () => {
       const d = document;
       try {
         if (d.fullscreenElement || d.webkitFullscreenElement) await (d.exitFullscreen || d.webkitExitFullscreen).call(d);
         else await (d.documentElement.requestFullscreen || d.documentElement.webkitRequestFullscreen).call(d.documentElement);
-      } catch { onFail?.(); }
+      } catch { window.XRDialogo?.avisar({ titulo: 'Este navegador no permite la pantalla completa', texto: 'En iPhone: pulsa Compartir → "Añadir a pantalla de inicio" y ábrela desde el icono para verla a pantalla completa.' }); }
       keepAwake();
     };
   }
@@ -793,9 +779,9 @@ window.XR = (() => {
   const busName = (b) => S.state[`/bus/${b}/config/name`] || `Mezcla ${b}`;
 
   return {
-    S, on, emit, el, $, toDb, fromDb, fmtDb, clamp, pad2, colorOf, SCRIBBLE,
+    S, on, emit, el, $, toDb, fmtDb, clamp, pad2, colorOf,
     idioma: window.XRIdioma?.id || 'es', ponIdioma: (n) => window.XRIdioma?.poner(n),
-    getPin, setPin, login, esperaPin: () => esperaPin, post, send, connect, presencia, cid, watch, refresh, resetWatches, ambito, soltar, vigilados, addMeter, meterDb, bindDrag, alCero, irACero, UNIDAD,
-    strip, row, list, paged, group, groupedStrips, compactButton, cssVar, fullscreenButton, stripName, stripColor, busName,
+    getPin, setPin, login, esperaPin: () => esperaPin, post, send, connect, presencia, cid, watch, resetWatches, ambito, soltar, vigilados, meterDb, bindDrag, alCero, UNIDAD,
+    strip, row, list, paged, groupedStrips, compactButton, cssVar, fullscreenButton, stripName, stripColor, busName,
   };
 })();

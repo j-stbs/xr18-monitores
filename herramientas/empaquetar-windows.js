@@ -114,5 +114,4 @@ async function main() {
   console.log('En Windows: descomprimir y ejecutar Instalar.cmd.');
 }
 
-module.exports = { crearZip };
 if (require.main === module) main().catch((e) => { console.error('\nError: ' + e.message); process.exit(1); });

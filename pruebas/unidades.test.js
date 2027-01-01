@@ -3,11 +3,33 @@ const test = require('node:test'), assert = require('node:assert'), fs = require
 const { RAIZ } = require('./entorno');
 const lee = (f) => fs.readFileSync(path.join(RAIZ, f), 'utf8');
 const js = [...fs.readdirSync(RAIZ), ...fs.readdirSync(path.join(RAIZ, 'public')).map((f) => 'public/' + f)].filter((f) => f.endsWith('.js'));
+const modulos = fs.readdirSync(path.join(RAIZ, 'public/tecnico')).map((f) => ({ f, txt: lee('public/tecnico/' + f) }));
 
-test('todos los .js compilan', () => { for (const f of js) new vm.Script(lee(f).replace(/^#!.*/, ''), { filename: f }); });
+test('todos los .js compilan', () => {
+  for (const f of js) new vm.Script(lee(f).replace(/^#!.*/, ''), { filename: f });
+  for (const { f, txt } of modulos) new vm.Script("'use strict';" + txt.replace(/^import .*$/gm, '').replace(/^export /gm, ''), { filename: 'tecnico/' + f });
+});
+
+test('módulos del técnico: importan lo que existe, sin círculos, y la página los pide todos', () => {
+  const exporta = new Map(modulos.map(({ f, txt }) => [f, new Set([...txt.matchAll(/^export (?:const|let|function) (\w+)/gm)].map((m) => m[1]))]));
+  const pide = new Map();
+  for (const { f, txt } of modulos) {
+    const de = [...txt.matchAll(/^import (?:\{ (.*) \} from )?'\.\/(.*)';$/gm)];
+    assert.strictEqual(de.length, (txt.match(/^import /gm) || []).length, f);
+    for (const [, nombres, otro] of de) for (const n of nombres ? nombres.split(', ') : []) assert.ok(exporta.get(otro)?.has(n), `${f}: ${otro} no exporta ${n}`);
+    pide.set(f, de.map((m) => m[2]));
+  }
+  const visto = new Set(), ver = (f, camino) => {
+    assert.ok(!camino.includes(f), [...camino, f].join(' → '));
+    if (!visto.has(f)) { for (const o of pide.get(f)) ver(o, [...camino, f]); visto.add(f); }
+  };
+  ver('principal.js', []);
+  const todos = modulos.map((m) => m.f).sort(), html = [...lee('public/tecnico.html').matchAll(/modulepreload" href="tecnico\/(.*?)"/g)].map((m) => m[1]).sort();
+  assert.deepStrictEqual([...visto].sort(), todos); assert.deepStrictEqual(html, todos);
+});
 
 test('ningún control ha quedado detrás de un comentario', () => { // pasó con la ganancia del compresor (1.1.0 y 1.2.0)
-  const mal = lee('public/tecnico.js').split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => /\S.*\/\/ .*\b(param|toggle|choice|rowOf)\(.*\),?\s*$/.test(l));
+  const mal = modulos.flatMap(({ f, txt }) => txt.split('\n').map((l, i) => [`${f}:${i + 1}`, l])).filter(([, l]) => /\S.*\/\/ .*\b(param|toggle|choice|rowOf)\(.*\),?\s*$/.test(l));
   assert.deepStrictEqual(mal, []);
 });
 

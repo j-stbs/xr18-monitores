@@ -74,8 +74,7 @@
       else m.addedNodes.forEach(arbol);
     }
   }).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATR });
-  // Lo que no pasa por la página: preguntas del navegador y textos dibujados.
-  for (const k of ['alert', 'confirm', 'prompt']) { const f = window[k].bind(window); window[k] = (t, ...r) => f(String(t).split('\n').map((x) => traducir(x)).join('\n'), ...r); }
+  // Lo que no pasa por la página: los textos dibujados en las gráficas.
   const dibuja = CanvasRenderingContext2D.prototype.fillText;
   CanvasRenderingContext2D.prototype.fillText = function (t, ...r) { return dibuja.call(this, typeof t === 'string' ? traducir(t) : t, ...r); };
   document.write('<script src="idioma-en.js"><\/script>');

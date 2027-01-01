@@ -299,3 +299,4 @@ button.peligro { background: var(--mute); color: #fff; font-weight: 700; }
 .lrtag { display: none; width: 100%; padding: 4px 2px; border-radius: 7px; font-size: 10px; font-weight: 800; letter-spacing: .02em; line-height: 1.1; background: color-mix(in srgb, var(--solo) 20%, transparent); color: var(--solo); border: 1px solid color-mix(in srgb, var(--solo) 60%, transparent); }
 .strip.sinlr .lrtag { display: block; }
 .strip.sinlr .fz { opacity: .55; }
+.tapado { -webkit-text-security: disc; }

@@ -53,6 +53,25 @@ test('servidor con el simulador', async (t) => {
     await espera(1500); assert.ok(cerca(ultimo(), 0.5), `la consola quedó en ${ultimo()}`);
     await e.post('api/acoples', { accion: 'ringout-cerrar' });
   });
+  await t.test('canal a valores de fábrica: todo, por partes, enlazado en estéreo, y deshacer', async () => {
+    const F = require('../fabrica'), de = (s, c) => Object.fromEntries(Object.entries(s).filter(([a]) => a.startsWith(`/ch/${c}/`) || a.startsWith(`/headamp/${c}/`)));
+    const igual = (s, l) => l.filter(([a, v]) => !(typeof v === 'number' ? cerca(s[a], v, 0.002) : s[a] === v)).map(([a]) => a);
+    const antes = await e.estado();
+    let r = await e.post('api/fabrica', { canal: 13, partes: F.PARTES }); assert.strictEqual(r.status, 200); assert.strictEqual((await r.json()).sinConfirmar, 0);
+    let s = await e.estado(); assert.deepStrictEqual(igual(s, F.valores(13)), []); assert.deepStrictEqual(de(s, '14'), de(antes, '14'));
+    assert.strictEqual((await e.post('api/deshacer', { canal: 13 })).status, 204); assert.deepStrictEqual(de(await e.estado(), '13'), de(antes, '13'));
+    r = await e.post('api/fabrica', { canal: 13, partes: ['eq'] }); assert.strictEqual(r.status, 200); s = await e.estado();
+    assert.deepStrictEqual(igual(s, F.valores(13, ['eq'])), []); assert.strictEqual(s['/ch/13/config/name'], antes['/ch/13/config/name']); assert.strictEqual(s['/ch/13/mix/fader'], antes['/ch/13/mix/fader']);
+    await e.post('api/deshacer', { canal: 13 });
+    // 11 y 12 van enlazados: se separan, el 12 no cambia, y al deshacer vuelven a estar enlazados.
+    assert.strictEqual(antes['/config/chlink/11-12'], 1);
+    assert.strictEqual((await e.post('api/fabrica', { canal: 11, partes: F.PARTES })).status, 200); s = await e.estado();
+    assert.strictEqual(s['/config/chlink/11-12'], 0); assert.deepStrictEqual(igual(s, F.valores(11)), []); assert.deepStrictEqual(de(s, '12'), de(antes, '12'));
+    await e.post('api/deshacer', { canal: 11 }); s = await e.estado();
+    assert.strictEqual(s['/config/chlink/11-12'], 1); assert.deepStrictEqual(de(s, '11'), de(antes, '11')); assert.deepStrictEqual(de(s, '12'), de(antes, '12'));
+    for (const c of [{ canal: 0, partes: ['eq'] }, { canal: 3 }, { canal: 3, partes: ['nada'] }, { canal: 2.5, partes: ['eq'] }]) assert.strictEqual((await e.post('api/fabrica', c)).status, 400);
+    assert.strictEqual((await e.post('api/fabrica', { canal: 3, partes: ['eq'] }, {})).status, 403);
+  });
   await t.test('direcciones y cuerpos inválidos no lo tumban', async () => {
     assert.strictEqual((await pon('/inventada', 1)).status, 403);
     for (const c of [null, [], 5, { addr: {} }, { addr: '/ch/01/mix/fader', value: null }]) assert.ok((await e.post('api/set', c)).status >= 400);
@@ -61,9 +80,9 @@ test('servidor con el simulador', async (t) => {
   });
   await t.test('archivos comprimidos, y 304 si no han cambiado', async () => {
     const pide = (ruta, headers) => new Promise((ok) => http.get(e.url + ruta, { headers }, (r) => { const b = []; r.on('data', (d) => b.push(d)).on('end', () => ok({ s: r.statusCode, h: r.headers, b: Buffer.concat(b) })); }));
-    const a = await pide('tecnico.js', {}), z = await pide('tecnico.js', { 'Accept-Encoding': 'gzip, deflate' });
+    const a = await pide('comun.js', {}), z = await pide('comun.js', { 'Accept-Encoding': 'gzip, deflate' });
     assert.strictEqual(z.h['content-encoding'], 'gzip'); assert.ok(z.b.length < a.b.length / 2); assert.ok(zlib.gunzipSync(z.b).equals(a.b));
-    const n = await pide('tecnico.js', { 'If-None-Match': a.h.etag }); assert.strictEqual(n.s, 304); assert.strictEqual(n.b.length, 0);
+    const n = await pide('comun.js', { 'If-None-Match': a.h.etag }); assert.strictEqual(n.s, 304); assert.strictEqual(n.b.length, 0);
     assert.strictEqual((await pide('no-existe.js', {})).s, 404); assert.strictEqual((await pide('..%2fserver.js', {})).s >= 400, true);
   });
 });

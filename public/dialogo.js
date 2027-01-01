@@ -1,6 +1,14 @@
 'use strict';
 // Preguntas y avisos con el aspecto de la app, en vez de los del navegador (confirm y alert), que salen encima de todo,
 // con la dirección del servidor, y detienen la página. Uso: if (await XRDialogo.preguntar({ titulo, texto, si })) …
+// Campo del PIN: con puntos, pero sin ser de contraseña, para que el navegador no ofrezca guardarlo (en un equipo compartido
+// lo tendría cualquiera). Si el navegador no sabe tapar un campo de texto, se queda como contraseña.
+window.XRCampoPin = (i) => {
+  const tapa = window.CSS?.supports?.('-webkit-text-security', 'disc');
+  i.type = tapa ? 'text' : 'password'; i.classList.toggle('tapado', !!tapa);
+  i.inputMode = 'numeric'; i.autocomplete = 'off'; i.spellcheck = false; i.setAttribute('autocapitalize', 'off');
+  return i;
+};
 window.XRDialogo = (() => {
   // o: { titulo, texto (con \n entre párrafos), si, no, peligro }. Devuelve true solo si se pulsa el botón de aceptar.
   function abrir(o, soloAviso) {

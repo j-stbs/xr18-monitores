@@ -59,7 +59,7 @@
 <form id="pinForm" class="card" hidden>
   <h2>PIN del técnico</h2>
   <p class="nota">Desde otro equipo, la vista del servidor pide el PIN del técnico.</p>
-  <input id="pin" type="password" inputmode="numeric" autocomplete="current-password" autofocus>
+  <input id="pin" class="tapado" type="text" inputmode="numeric" autocomplete="off" aria-label="PIN" autofocus>
   <div class="btns"><button class="pri">Entrar</button></div>
   <p class="nota mal" id="pinErr"></p>
 </form>
@@ -246,6 +246,7 @@
     await fetch('api/servidor/reiniciar', { method: 'POST', headers: cabeceras(), body: '{}' }).catch(() => null);
     $('sub').textContent = 'Reiniciando…';
   };
+  XRCampoPin($('pin'));
   $('pinForm').onsubmit = async (e) => {
     e.preventDefault();
     pin = $('pin').value.trim();

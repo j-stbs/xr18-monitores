@@ -14,6 +14,7 @@ const A = require('./analizador');
 const usb = require('./usb');
 const FB = require('./acoples');
 const upd = require('./actualizar');
+const FAB = require('./fabrica'); // valores de fábrica de un canal
 const UN = require('./public/ultranet.js'); // ruteo Ultranet (salidas P16 / DN4816-O)
 const SEG = require('./seguridad'); // PIN, orígenes y cabeceras
 const FX = require('./public/efectos.js');   // tipos de efecto y sus parámetros
@@ -1428,6 +1429,38 @@ function releerPareja(addr) {
   if (state[`/config/chlink/${Math.min(c, par)}-${Math.max(c, par)}`] !== 1) return;
   dentroDe(300, addr, () => enqueue(`/ch/${pad2(par)}/${m[2]}`));
 }
+// ---------------------------------------------------------------- Canal a valores de fábrica
+// Si el canal está enlazado en estéreo, se separa antes: así la pareja se queda como está. Devuelve cuántos valores no confirmó la consola.
+const fabricaEnCurso = new Set();
+async function canalDeFabrica(ch, partes) {
+  const cambios = FAB.valores(ch, partes).filter(([a]) => state[a] !== undefined);
+  const impar = ch % 2 ? ch : ch - 1, enlace = `/config/chlink/${impar}-${impar + 1}`, titulo = `Canal ${ch}: valores de fábrica`;
+  const antes = cambios.map(([addr]) => ({ addr, value: state[addr] })).reverse(); // al deshacer, el volumen vuelve lo último
+  if (state[enlace] === 1) {
+    // Lo que la pareja tiene distinto (panorama, nombre…): al volver a enlazar, la consola podría igualarlo.
+    const a = `/ch/${pad2(ch)}/`, b = `/ch/${pad2(ch % 2 ? ch + 1 : ch - 1)}/`;
+    const distintos = Object.keys(state).filter((k) => k.startsWith(a) && state[b + k.slice(a.length)] !== undefined && state[b + k.slice(a.length)] !== state[k])
+      .flatMap((k) => [[k, state[k]], [b + k.slice(a.length), state[b + k.slice(a.length)]]]);
+    writeOsc(enlace, 0);
+    if (await comprobarCarga('', [[enlace, 0]], `Canales ${impar} y ${impar + 1}: separar`, 'comprobado')) return { error: 'La consola no confirmó que los dos canales se separaran. No se ha cambiado nada más.' };
+    antes.enlace = { addr: enlace, distintos };
+  }
+  antes.fabrica = true;
+  deshacer[ch] = antes; deshacerSlot[ch] = eqSlotsDe(ch).activo; delete deshacerEq[ch];
+  broadcast('deshacer', { canal: ch, disponible: true }, true);
+  for (const [a, v] of cambios) writeOsc(a, v);
+  return { cambios: cambios.length, sinConfirmar: await comprobarCarga('', cambios, titulo, 'comprobado') };
+}
+async function deshacerFabrica(ch, lista) {
+  const titulo = `Canal ${ch}: vuelve a como estaba`;
+  await comprobarCarga('', lista.filter((c) => state[c.addr] === c.value).map((c) => [c.addr, c.value]), titulo, 'comprobado');
+  if (!lista.enlace) return;
+  writeOsc(lista.enlace.addr, 1);
+  await comprobarCarga('', [[lista.enlace.addr, 1]], titulo, 'comprobado');
+  for (const [a, v] of lista.enlace.distintos) writeOsc(a, v);
+  await comprobarCarga('', lista.enlace.distintos, titulo, 'comprobado');
+}
+
 // ---------------------------------------------------------------- Grabar por USB
 async function ruteoUsb(accion, modo) {
   if (!connected) return { estado: 409, error: 'La consola no está conectada.' };
@@ -1735,12 +1768,31 @@ function atender(req, res) {
     return;
   }
 
+  // Un canal entero, o las partes elegidas, a sus valores de fábrica. Se puede deshacer con /api/deshacer.
+  if (url.pathname === '/api/fabrica' && req.method === 'POST') {
+    if (!pinOk(req)) { res.writeHead(403).end(); return; }
+    const json = (c, o) => res.writeHead(c, { 'Content-Type': 'application/json' }).end(JSON.stringify(o));
+    readJson(req, (b) => {
+      const ch = Number(b?.canal), partes = Array.isArray(b?.partes) ? b.partes.filter((p) => FAB.PARTES.includes(p)) : [];
+      if (!Number.isInteger(ch) || ch < 1 || ch > 16 || !partes.length) { json(400, { error: 'Petición no válida.' }); return; }
+      if (!connected) { json(409, { error: 'La consola no está conectada.' }); return; }
+      if (fabricaEnCurso.size) { json(409, { error: 'Ya se está restaurando un canal. Espera un momento.' }); return; }
+      fabricaEnCurso.add(ch);
+      registrarEvento(`Canal ${ch}: valores de fábrica`, clientePorCid(req.headers['x-cid']));
+      const tarea = cargaEnCurso.then(() => canalDeFabrica(ch, partes));
+      cargaEnCurso = tarea.catch((err) => console.error('Valores de fábrica:', err.message));
+      tarea.then((r) => json(r.error ? 502 : 200, r), () => json(500, { error: 'No se pudo restaurar el canal.' })).finally(() => fabricaEnCurso.delete(ch));
+    });
+    return;
+  }
+
   if (url.pathname === '/api/deshacer' && req.method === 'POST') {
     if (!pinOk(req)) { res.writeHead(403).end(); return; }
     readJson(req, (b) => {
       const ch = Number(b?.canal);
       const list = deshacer[ch];
       if (!list) { res.writeHead(404).end(); return; }
+      if (fabricaEnCurso.size) { res.writeHead(409).end(); return; }
       // Si desde entonces se cambió a mano a la otra EQ, la EQ y el paso alto se restauran en la EQ guardada
       // (donde se aplicaron), no en la que suena ahora. Compresor y expansor son del canal: van a la consola.
       const e = eqSlotsDe(ch), slot = deshacerSlot[ch], deLaEq = new Set(eqSlotAddrs(ch));
@@ -1754,6 +1806,12 @@ function atender(req, res) {
       delete deshacerSlot[ch];
       if (deshacerEq[ch]) { cambiarEq(ch, deshacerEq[ch]); delete deshacerEq[ch]; } // vuelve a la EQ que estaba activa
       broadcast('deshacer', { canal: ch, disponible: false }, true);
+      if (list.fabrica) {
+        fabricaEnCurso.add(ch);
+        registrarEvento(`Canal ${ch}: vuelve a como estaba`, clientePorCid(req.headers['x-cid']));
+        cargaEnCurso = cargaEnCurso.then(() => deshacerFabrica(ch, list)).catch((err) => console.error('Valores de fábrica:', err.message)).finally(() => { fabricaEnCurso.delete(ch); res.writeHead(204).end(); });
+        return;
+      }
       res.writeHead(204).end();
     });
     return;

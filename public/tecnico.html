@@ -112,10 +112,6 @@
   .gt.drag b { box-shadow: 0 0 0 2px var(--acc); }
   /* Efectos */
   .fxtipo { font-weight: 700; }
-  .fxp { grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); column-gap: 20px; }
-  .fxp .prm { grid-template-columns: 130px minmax(0, 1fr) 86px; }
-  .fxp .sel-row { grid-template-columns: 130px minmax(0, 1fr); }
-  .fxp > .tg { justify-self: start; }
   /* DCA y grupos de mute: canales como botones de pertenencia */
   dialog:has(.grpform) { max-width: min(760px, 96vw); }
   .grpform .seg { flex-wrap: wrap; }
@@ -200,7 +196,7 @@
     .rk-brand strong { font-size: 14px; }
     .rk-brand small { display: none; }
   }
-  @media (max-width: 700px) { .fxp .prm { grid-template-columns: 110px minmax(0, 1fr) 76px; } .fxp .sel-row { grid-template-columns: 110px minmax(0, 1fr); } .geq { grid-template-columns: repeat(31, 26px); } }
+  @media (max-width: 700px) { .geq { grid-template-columns: repeat(31, 26px); } }
   /* Analizador */
   .reschips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .reslabel { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin-right: 4px; }
@@ -654,6 +650,36 @@
 <script src="aviso-version.js"></script>
 <script src="ultranet.js"></script>
 <script src="efectos.js"></script>
-<script src="tecnico.js"></script>
+<!-- Los módulos del técnico se piden todos a la vez. Si alguno no llega (WiFi malo), la página se recarga sola. -->
+<link rel="modulepreload" href="tecnico/acoples.js">
+<link rel="modulepreload" href="tecnico/canal-asistente.js">
+<link rel="modulepreload" href="tecnico/canal-eq.js">
+<link rel="modulepreload" href="tecnico/canal-pestanas.js">
+<link rel="modulepreload" href="tecnico/canal.js">
+<link rel="modulepreload" href="tecnico/controles.js">
+<link rel="modulepreload" href="tecnico/copiar.js">
+<link rel="modulepreload" href="tecnico/efectos-frente.js">
+<link rel="modulepreload" href="tecnico/efectos.js">
+<link rel="modulepreload" href="tecnico/escenas.js">
+<link rel="modulepreload" href="tecnico/estado.js">
+<link rel="modulepreload" href="tecnico/fabrica.js">
+<link rel="modulepreload" href="tecnico/ficha.js">
+<link rel="modulepreload" href="tecnico/ganancia.js">
+<link rel="modulepreload" href="tecnico/grabar.js">
+<link rel="modulepreload" href="tecnico/graficas.js">
+<link rel="modulepreload" href="tecnico/grupos.js">
+<link rel="modulepreload" href="tecnico/herramientas.js">
+<link rel="modulepreload" href="tecnico/historial.js">
+<link rel="modulepreload" href="tecnico/mesa.js">
+<link rel="modulepreload" href="tecnico/musicos.js">
+<link rel="modulepreload" href="tecnico/nombres.js">
+<link rel="modulepreload" href="tecnico/piezas.js">
+<link rel="modulepreload" href="tecnico/principal.js">
+<link rel="modulepreload" href="tecnico/ringout.js">
+<link rel="modulepreload" href="tecnico/ruteo.js">
+<link rel="modulepreload" href="tecnico/salidas.js">
+<link rel="modulepreload" href="tecnico/textos.js">
+<link rel="modulepreload" href="tecnico/usb.js">
+<script type="module" src="tecnico/principal.js" onerror="setTimeout(() => location.reload(), 2000)"></script>
 </body>
 </html>

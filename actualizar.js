@@ -179,4 +179,4 @@ function marcarRespaldo(dirRespaldo, estado) {
   fs.writeFileSync(path.join(dirRespaldo, 'actualizacion.json'), JSON.stringify(m, null, 2));
 }
 
-module.exports = { APP, VERSION, repoDe, cmpVer, esDeLaApp, buscar, leerZip, preparar, aplicar, revertir, estadoRespaldo, marcarRespaldo, archivosActuales };
+module.exports = { APP, VERSION, repoDe, cmpVer, buscar, leerZip, preparar, aplicar, revertir, estadoRespaldo, marcarRespaldo, archivosActuales };
